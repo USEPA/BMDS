@@ -2,6 +2,13 @@
 
 ## bmds-ui
 
+### Version 25.1.2
+
+*Released on 2026-11-27*
+
+* Fixed security vulnerability related to "Clone Analysis" function (see: )
+* Added advisory text to BMDS Word report reminding users to delete "Update" link if Word report will be shared publicly
+
 ### Version 25.1
 
 *Released on 2025-04-25.*
