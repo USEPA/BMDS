@@ -6,7 +6,7 @@
 
 *Released on 2026-11-27*
 
-* Fixed security vulnerability related to "Clone Analysis" function (see: )
+* Fixed security vulnerability related to "Clone Analysis" function (see [BMDS website for more details](https://www.epa.gov/bmds/bmds-online-2512-security-fixes))
 * Added advisory text to BMDS Word report reminding users to delete "Update" link if Word report will be shared publicly
 
 ### Version 25.1
