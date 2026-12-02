@@ -1305,6 +1305,9 @@ void runPythonDichoAnalysis() {
   res.model = anal.model;
   res.dist_numE = 200;
   res.nparms = anal.parms;
+  res.parms.assign(res.nparms, BMDS_MISSING);
+  res.cov.assign(res.nparms*res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE*2, BMDS_MISSING);
 
   pythonBMDSDicho(&anal, &res);
 
@@ -2013,6 +2016,7 @@ void runPythonDichoMA() {
   ma_info.modelPriors = modelPriors;
   ma_info.nmodels = numModels;
   ma_info.pyDA = anal;
+  ma_info.nparms = numParms;
 
   std::vector<python_dichotomous_model_result> res(numModels);
   int dist_numE = 200;
@@ -2171,7 +2175,7 @@ void runPythonDichoLoud() {
 
   for (int i = 0; i < nmodels; i++) {
     int prSize = ma_info.priors[i].size();
-    numParms.push_back(prSize / prCols);
+    numParms.push_back(prSize / prCols - 1);
   }
 
   ma_info.actual_parms = numParms;
@@ -4298,6 +4302,9 @@ void runPythonContAnalysis() {
   res.model = anal.model;
   res.nparms = anal.parms;
   res.dist_numE = 100;
+  res.parms.assign(res.nparms, BMDS_MISSING);
+  res.cov.assign(res.nparms*res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE*2, BMDS_MISSING);
 
   struct BMDS_results BMDSres;
   // set all parms as unbounded initially

@@ -577,6 +577,9 @@ void createDichoAnalysisStructs(
   res->model = anal->model;
   res->dist_numE = dist_numE;
   res->nparms = anal->parms;
+  res->parms.assign(res->nparms, BMDS_MISSING);
+  res->cov.assign(res->nparms*res->nparms, BMDS_MISSING);
+  res->bmd_dist.assign(res->dist_numE*2, BMDS_MISSING);
 
   return;
 }
@@ -1008,6 +1011,10 @@ void createContAnalysisStructs(
   res->model = anal->model;
   res->nparms = anal->parms;
   res->dist_numE = dist_numE;
+  res->parms.assign(res->nparms, BMDS_MISSING);
+  res->cov.assign(res->nparms*res->nparms, BMDS_MISSING);
+  res->bmd_dist.assign(res->dist_numE*2, BMDS_MISSING);
+
 
   struct BMDS_results BMDSres;
   // set all parms as unbounded initially
@@ -1072,7 +1079,7 @@ void createDichoLoudAnalysisStructs(
     python_dichotomousMA_result *ma_res
 ) {
   int datatype = l_dichotomous;
-  int numDataRows = sizeof(D) / sizeof(D[0]);
+  int numDataRows = D.size();
   int nmodels = models.size();
 
   struct python_dichotomous_analysis anal;
@@ -1116,6 +1123,7 @@ void createDichoLoudAnalysisStructs(
   for (int i = 0; i < nmodels; i++) {
     res[i].model = models[i];
     res[i].nparms = numParms[i];
+    res[i].parms.assign(res[i].nparms, BMDS_MISSING);
   }
 
   // struct python_dichotomousMA_result ma_res;
@@ -1133,6 +1141,7 @@ void createDichoLoudAnalysisStructs(
   bmdsRes.BMDU_MA = BMDS_MISSING;
 
   ma_res->bmdsRes = bmdsRes;
+
 }
 
 void createMultitumorAnalysis(
@@ -1194,6 +1203,9 @@ void createMultitumorAnalysis(
         modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
         modAnal.parms = modAnal.degree + 1;
         modRes.nparms = modAnal.parms;
+	modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+	modRes.cov.assign(modRes.nparms*modRes.nparms, BMDS_MISSING);
+	modRes.bmd_dist.assign(modRes.dist_numE*2, BMDS_MISSING);
         modGroup.push_back(modAnal);
         modResGroup.push_back(modRes);
         count++;
@@ -1202,6 +1214,9 @@ void createMultitumorAnalysis(
       modAnal.degree = degree[dataset];
       modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
       modRes.nparms = modAnal.parms;
+      modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+      modRes.cov.assign(modRes.nparms*modRes.nparms, BMDS_MISSING);
+      modRes.bmd_dist.assign(modRes.dist_numE*2, BMDS_MISSING);
       modGroup.push_back(modAnal);
       modResGroup.push_back(modRes);
       count = 1;
