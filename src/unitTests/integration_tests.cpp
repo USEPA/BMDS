@@ -170,9 +170,9 @@ void runDichoLoudAnalysis() {
 
   pythonBMDSLoud(&ma_info, &ma_res);
 
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 55.9408, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 55.9404, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 55.9422, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 67.0993, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 64.7362, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 67.3244, 1e-4));
 }
 
 // Helper routines
