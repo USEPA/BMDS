@@ -1,13 +1,14 @@
 from textwrap import dedent
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import pybmds
 from pybmds.constants import PriorClass
 from pybmds.datasets import NestedDichotomousDataset
 from pybmds.models import nested_dichotomous
-from pybmds.plotting.nested_dichotomous import dose_litter_response_plot
+from pybmds.plotting import nested_dichotomous as nested_plotting
 
 
 class TestNestedLogistic:
@@ -195,6 +196,29 @@ class TestNctr:
 
 
 class TestSession:
+    def test_dose_litter_response_plot_custom_model_name(self, nd_dataset4, monkeypatch):
+        model_names = ["Researcher's model", "Default model"]
+        plot_data = pd.DataFrame(
+            {
+                "model_name": model_names,
+                "dose": [0, 0],
+                "litter_final": [2, 2],
+                "obs_count": [3, 4],
+                "obs_ci_lower_count": [2, 3],
+                "obs_ci_upper_count": [4, 5],
+                "est_count": [3.5, 4.5],
+            }
+        )
+        monkeypatch.setattr(nested_plotting, "dose_litter_response_data", lambda session: plot_data)
+
+        figure = nested_plotting.dose_litter_response_plot(pybmds.Session(dataset=nd_dataset4))
+
+        (axis,) = figure.get_axes()
+        assert [line.get_ydata().tolist() for line in axis.lines if line.get_marker() == "."] == [
+            [3.5],
+            [4.5],
+        ]
+
     @pytest.mark.mpl_image_compare
     def test_dose_litter_response_plot(self, nd_dataset4):
         session = pybmds.Session(dataset=nd_dataset4)
@@ -206,4 +230,4 @@ class TestSession:
         ]:
             session.add_default_models(settings=settings)
         session.execute()
-        return dose_litter_response_plot(session)
+        return nested_plotting.dose_litter_response_plot(session)
