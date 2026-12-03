@@ -34,6 +34,22 @@ class TestRaoScott:
             analysis.df.incidence_adjusted / analysis.df.n_adjusted,
         )
 
+    def test_zero_incidence(self):
+        dataset = DichotomousDataset(
+            doses=[0, 10, 20],
+            ns=[50, 50, 50],
+            incidences=[0, 5, 10],
+        )
+
+        analysis = RaoScott(dataset=dataset, species=Species.rat)
+        zero_group = analysis.df.loc[analysis.df.incidence == 0].iloc[0]
+
+        assert zero_group.incidence_adjusted == 0
+        assert zero_group.n_adjusted == 50
+        assert zero_group.design_ls == 1
+        assert zero_group.design_o == 1
+        assert zero_group.design_avg == 1
+
     def test_reporting(self, dataset, data_path, rewrite_data_files):
         analysis = RaoScott(dataset=dataset, species=Species.rat)
 
