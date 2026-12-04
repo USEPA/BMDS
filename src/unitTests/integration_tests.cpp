@@ -994,7 +994,7 @@ void createContAnalysisStructs(
 
   anal->alpha = alpha;
   anal->BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 =
-                              // hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                              // hybrid_extra. See src/include/cmodeldefs.h.
   anal->BMR = BMRF;
   anal->samples = 0;  // num MCMC samples
   anal->tail_prob = 0.01;

@@ -5137,8 +5137,6 @@ double calcLoudBMD(
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       bmd = model.bmd_hybrid_extra(theta, bmr, isIncreasing, tailProb);
       break;
-      //       case CONTINUOUS_BMD_HYBRID_ADDED:
-      //	   break;
     default:
       std::cout << "Incorrect BMDtype for calcLoudBMD" << std::endl;
       break;
@@ -5173,8 +5171,6 @@ double calcLoudBMD(
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       bmd = model.bmd_hybrid_extra(theta, bmr, isIncreasing, tailProb);
       break;
-      //       case CONTINUOUS_BMD_HYBRID_ADDED:
-      //	   break;
     default:
       std::cout << "Incorrect BMDtype for calcLoudBMD" << std::endl;
       break;

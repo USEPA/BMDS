@@ -71,11 +71,9 @@ class TestContinuousModelSettings:
             (1.0, ContinuousRiskType.StandardDeviation, "1.0 Standard Deviation"),
             (0.1, ContinuousRiskType.RelativeDeviation, "10% Relative Deviation"),
             (1, ContinuousRiskType.AbsoluteDeviation, "1.0 Absolute Deviation"),
-            (1, ContinuousRiskType.HybridAdded, "1.0 Hybrid Added"),
             (1, ContinuousRiskType.HybridExtra, "1.0 Hybrid Extra"),
             (1, ContinuousRiskType.Extra, "1.0 Extra"),
             (1, ContinuousRiskType.HybridExtra, "1.0 Hybrid Extra"),
-            (1, ContinuousRiskType.HybridAdded, "1.0 Hybrid Added"),
         ],
     )
     def test_bmr_text(self, bmr, bmr_type, expected_text):
@@ -85,6 +83,10 @@ class TestContinuousModelSettings:
     def test_no_extra(self):
         with pytest.raises(ValidationError):
             ContinuousModelSettings(foo=123)
+
+    def test_hybrid_added_risk_is_rejected(self):
+        with pytest.raises(ValidationError, match="bmr_type"):
+            ContinuousModelSettings(bmr_type=7)
 
     def test_loud_mcmc_settings(self):
         settings = ContinuousModelSettings(n_chains=4, seed=123)

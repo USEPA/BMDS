@@ -51,7 +51,6 @@ class ContinuousRiskType(IntEnum):
     PointEstimate = 4
     Extra = 5  # Not used
     HybridExtra = 6
-    HybridAdded = 7
 
 
 _bmr_text_map = {
@@ -61,7 +60,6 @@ _bmr_text_map = {
     ContinuousRiskType.PointEstimate: "{} Point Estimation",
     ContinuousRiskType.Extra: "{} Extra",
     ContinuousRiskType.HybridExtra: "{} Hybrid Extra",
-    ContinuousRiskType.HybridAdded: "{} Hybrid Added",
 }
 
 
@@ -116,7 +114,7 @@ class ContinuousModelSettings(BaseModel):
 
     @property
     def is_hybrid(self) -> bool:
-        return self.bmr_type in [ContinuousRiskType.HybridExtra, ContinuousRiskType.HybridAdded]
+        return self.bmr_type == ContinuousRiskType.HybridExtra
 
     @property
     def modeling_approach(self) -> str:
