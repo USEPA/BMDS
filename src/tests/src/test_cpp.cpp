@@ -2237,7 +2237,7 @@ void runPythonContLoud() {
   long seed = 0;
 
   int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
-  int priorCols = 5;
+  int prCols = 5;
 
   // define models to run
   //  hill = 6,
@@ -2371,7 +2371,7 @@ void runPythonContLoud() {
   //    anal.isIncreasing = isIncreasing;
   //  }
 
-  //  anal.alpha = alpha;
+  anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra,
                              // 6 = hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
   anal.BMR = BMRF;
@@ -2406,17 +2406,31 @@ void runPythonContLoud() {
   ma_info.nmodels = nmodels;
   ma_info.prior_cols = std::vector<int>(nmodels, 5);
   ma_info.seed = seed;
+  
+  ma_info.priors = createDefaultPriors(&ma_info);
+
+  std::vector<int> numParms;
+  for (int i = 0; i < nmodels; i++) {
+    int prSize = ma_info.priors[i].size();
+    numParms.push_back(prSize / prCols);
+  }
+
+  ma_info.actual_parms = numParms;
 
   std::vector<python_continuous_model_result> res(nmodels);
-  //  for (int i = 0; i < models.size(); i++) {
-  //    res[i].model = models[i];
-  //    res[i].dist = dists[i];
-  //  }
-  std::vector<std::vector<double>> parms;
   for (int i = 0; i < nmodels; i++) {
-    std::vector<double> newParms;
-    res[i].parms = newParms;
+    res[i].model = models[i];
+    res[i].dist = dists[i];
+    res[i].nparms = numParms[i];
+    res[i].parms.assign(res[i].nparms, BMDS_MISSING);
+    res[i].cov.assign(res[i].nparms*res[i].nparms, BMDS_MISSING);
   }
+
+  //std::vector<std::vector<double>> parms;
+  //for (int i = 0; i < nmodels; i++) {
+  //  std::vector<double> newParms;
+  //  res[i].parms = newParms;
+  //}
 
   struct BMDSMA_results bmdsRes;
   bmdsRes.BMD.assign(nmodels, BMDS_MISSING);
@@ -2433,7 +2447,6 @@ void runPythonContLoud() {
   ma_res.models = res;
   ma_res.bmdsRes = bmdsRes;
 
-  ma_info.priors = createDefaultPriors(&ma_info);
   pythonBMDSLoud(&ma_info, &ma_res);
 
   printBmdsStruct(&ma_res);
