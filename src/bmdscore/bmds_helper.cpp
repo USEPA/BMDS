@@ -1750,19 +1750,25 @@ void calcTestsOfInterest(struct continuous_AOD *aod) {
 void determineAdvDir(struct continuous_analysis *CA) {
   int n_rows;
 
-  struct continuous_analysis CAnew;
-  // allocate memory for individual size.  Will not use entire array for summary data.
-  double *tmpD = (double *)malloc(CA->n * sizeof(double));
-  double *tmpY = (double *)malloc(CA->n * sizeof(double));
-  double *tmpN = (double *)malloc(CA->n * sizeof(double));
-  double *tmpSD = (double *)malloc(CA->n * sizeof(double));
+  if (n_rows <= 0) {CA->isIncreasing = false; return;} //handle edge case
 
-  CAnew.doses = tmpD;
-  CAnew.Y = tmpY;
-  CAnew.n_group = tmpN;
-  CAnew.sd = tmpSD;
+  struct continuous_analysis CAnew{};
+
+  std::vector<double> tmpD, tmpY, tmpN, tmpSD;
 
   if (!CA->suff_stat) {
+    //only allocate if actually needed
+    tmpD.resize(CA->n);
+    tmpY.resize(CA->n);
+    tmpN.resize(CA->n);
+    tmpSD.resize(CA->n);
+
+    CAnew.doses = tmpD.data();
+    CAnew.Y = tmpY.data();
+    CAnew.n_group = tmpN.data();
+    CAnew.sd = tmpSD.data();
+    CAnew.disttype = CA->disttype;
+    
     bmdsConvertSStat(CA, &CAnew, true);
     n_rows = CAnew.n;
   } else {
@@ -1771,41 +1777,24 @@ void determineAdvDir(struct continuous_analysis *CA) {
   }
 
   Eigen::MatrixXd X(n_rows, 2);
-  Eigen::MatrixXd W(n_rows, n_rows);
+  Eigen::VectorXd W_diag(n_rows); //just store the diagonal
   Eigen::VectorXd Y(n_rows);
-  Eigen::VectorXd beta(2);
 
-  if (!CA->suff_stat) {
-    for (int i = 0; i < n_rows; i++) {
-      X(i, 0) = 1;
-      X(i, 1) = CAnew.doses[i];
-
-      W(i, i) = CAnew.n_group[i];
-      Y(i) = CAnew.Y[i];
-    }
-
-  } else {
-    for (int i = 0; i < n_rows; i++) {
-      X(i, 0) = 1;
-      X(i, 1) = CA->doses[i];
-
-      W(i, i) = CA->n_group[i];
-      Y(i) = CA->Y[i];
-    }
+  const auto& src = (!CA->suff_stat) ? CAnew : *CA;
+  
+  for (int i=0; i<n_rows; i++){
+    X(i, 0) = 1.0;
+    X(i, 1) = src.doses[i];
+    W_diag(i) = src.n_group[i];
+    Y(i) = src.Y[i];
   }
 
-  beta = (X.transpose() * W * X).colPivHouseholderQr().solve(X.transpose() * W * Y);
+  Eigen::VectorXd beta = (X.transpose() * W_diag.asDiagonal() * X)
+	  .colPivHouseholderQr()
+	  .solve(X.transpose() * W_diag.asDiagonal() * Y);
 
-  if (beta(1) > 0) {
-    CA->isIncreasing = true;
-  } else {
-    CA->isIncreasing = false;
-  }
+  CA->isIncreasing = (beta(1) > 0);
 
-  free(tmpD);
-  free(tmpY);
-  free(tmpN);
-  free(tmpSD);
 }
 
 void bmdsConvertSStat(
