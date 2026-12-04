@@ -85,8 +85,7 @@
 //   eRelativeDev = 3,
 //   ePointEstimate = 4,
 //   eExtra = 5, // Not used
-//   eHybrid_Extra = 6,
-//   eHybrid_Added = 7
+//   eHybrid_Extra = 6
 // };
 //
 // enum RiskType_t {

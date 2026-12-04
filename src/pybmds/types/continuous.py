@@ -51,7 +51,6 @@ class ContinuousRiskType(IntEnum):
     PointEstimate = 4
     Extra = 5  # Not used
     HybridExtra = 6
-    HybridAdded = 7
 
 
 _bmr_text_map = {
@@ -61,7 +60,6 @@ _bmr_text_map = {
     ContinuousRiskType.PointEstimate: "{} Point Estimation",
     ContinuousRiskType.Extra: "{} Extra",
     ContinuousRiskType.HybridExtra: "{} Hybrid Extra",
-    ContinuousRiskType.HybridAdded: "{} Hybrid Added",
 }
 
 
@@ -116,7 +114,7 @@ class ContinuousModelSettings(BaseModel):
 
     @property
     def is_hybrid(self) -> bool:
-        return self.bmr_type in [ContinuousRiskType.HybridExtra, ContinuousRiskType.HybridAdded]
+        return self.bmr_type == ContinuousRiskType.HybridExtra
 
     @property
     def modeling_approach(self) -> str:
@@ -141,13 +139,14 @@ class ContinuousModelSettings(BaseModel):
 
     @classmethod
     def docx_table_data(cls, settings: list[Self], results) -> dict:
+        confidence_levels = {f"{setting.confidence_level:.15g}" for setting in settings}
         data = {
             "Setting": "Value",
             "BMR": unique_items(settings, "bmr_text"),
             "Distribution": unique_items(settings, "distribution"),
             "Adverse Direction": unique_items(settings, "direction"),
             "Maximum Polynomial Degree": str(max(setting.degree for setting in settings)),
-            "Confidence Level (one sided)": unique_items(settings, "confidence_level"),
+            "Confidence Level (one sided)": ", ".join(sorted(confidence_levels)),
         }
         if settings[0].is_hybrid:
             data["Tail Probability"] = unique_items(settings, "tail_prob")
