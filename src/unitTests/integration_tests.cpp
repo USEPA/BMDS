@@ -22,6 +22,7 @@ int run_all_integrationTests() {
   runPythonContAnalysis();
   runPythonMultitumorAnalysis();
   runDichoLoudAnalysis();
+  runContLoudAnalysis();
   return 0;
 }
 
@@ -174,6 +175,57 @@ void runDichoLoudAnalysis() {
   expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 64.7362, 1e-4));
   expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 67.3244, 1e-4));
 }
+
+void runContLoudAnalysis() {
+  // Available models
+  // hill = 6,
+  // exp_3 = 3,
+  // exp_5 = 5,
+  // power = 8,
+  // funl = 10,
+  // polynomial = 666,
+  // l_hill_efsa = 20,
+  // l_invexp_efsa = 21,
+  // l_lognormal_efsa = 22,
+  // l_gamma_efsa = 23,
+  // l_lms_efsa = 24
+
+  std::vector<int> models = {8, 8, 3, 3, 3, 5, 5, 5, 6, 6};
+  std::vector<int> dists = {1, 2, 1, 2, 3, 1, 2, 3, 1, 2};
+
+  std::vector<double> D = {0, 25, 50, 75, 100};
+  std::vector<double> Y = {6, 8, 13, 25, 30};
+  std::vector<double> N = {20, 20, 20, 20, 20};
+  std::vector<double> SD = {4, 4.3, 3.8, 4.4, 3.7};
+
+  bool suffStat = true;
+  int datatype = loud_datatype::l_summary;
+  bool isIncreasing = true;
+  bool detectAdvDir = true;
+  double alpha = 0.05;
+  int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
+  int priorCols = 5;
+  double BMRF = 1.0;  // 1.0;
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
+                      // hybrid_added   from src/include/cmodeldefs.h
+  int iter = 20000;
+  int burnin = 5000;
+  int chains = 4;
+  long seed = 123456;
+
+  struct python_continuousMA_analysis ma_info;
+  struct python_continuousMA_result ma_res;
+  createContLoudAnalysisStructs(
+    models, dists, BMD_type, BMRF, alpha, weightOption, iter, burnin, chains, seed, suffStat, datatype, 
+    isIncreasing, detectAdvDir, D, Y, N, SD, &ma_info, &ma_res);
+
+  pythonBMDSLoud(&ma_info, &ma_res);
+
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 38.0972, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.6545, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.4196, 1e-4));
+}
+
 
 // Helper routines
 
@@ -1143,6 +1195,113 @@ void createDichoLoudAnalysisStructs(
   ma_res->bmdsRes = bmdsRes;
 
 }
+
+void createContLoudAnalysisStructs(
+    std::vector<int> &models, std::vector<int> &dists,int BMD_type, double BMRF, double alpha, int weightOption, int iter,
+    int burnin, int chains, long seed, bool suffStat, int datatype, bool isIncreasing, bool detectAdvDir,
+    std::vector<double> &D, std::vector<double> &Y,
+    std::vector<double> &N, std::vector<double> &SD, python_continuousMA_analysis *ma_info,
+    python_continuousMA_result *ma_res
+) {
+  size_t numDataRows = D.size();
+  int nmodels = models.size();
+
+  // check data array sizes for consistency
+  if (suffStat) {
+    if (numDataRows != Y.size() || Y.size() != N.size() ||
+        N.size() != SD.size()) {
+      printf("Number of data elements are not consistent\nExiting Code\n");
+      exit(-1);
+    }
+  } else {
+    if (numDataRows != Y.size()) {
+      printf("Number of data elements are not consistent\nExiting Code\n");
+      exit(-1);
+    }
+  }
+
+  struct python_continuous_analysis anal;
+  anal.Y = Y;
+  anal.n = numDataRows;
+  if (suffStat) {
+    anal.n_group = N;
+    anal.sd = SD;
+  }
+  anal.doses = D;
+  if (!detectAdvDir) {
+    anal.isIncreasing = isIncreasing;
+  }
+
+  anal.n = numDataRows;
+  anal.detectAdvDir = detectAdvDir;
+  anal.BMD_type = BMD_type;
+  anal.BMR = BMRF;
+  anal.suff_stat = suffStat;
+  anal.isIncreasing = isIncreasing;
+  anal.detectAdvDir = detectAdvDir;
+  anal.samples = iter;
+  anal.burnin = burnin;
+  anal.chains = chains;
+  anal.alpha = alpha;
+  anal.Y = Y;
+  anal.n_group = N;
+  anal.sd = SD;
+  anal.doses = D;
+
+  int prCols = 5;
+  anal.prior_cols = prCols;
+  anal.parms = 0; //this is not used, but needed to pass validation checks
+
+  std::vector<int> priorCols(nmodels, prCols);
+  std::vector<int> numParms;
+  std::vector<std::vector<double>> pr;
+  double *prArray;
+
+  std::vector<double> curPR;
+  int prSize;
+  ma_info->prior_cols = priorCols;
+  ma_info->models = models;
+  ma_info->loud_dist_type = dists;
+  ma_info->seed = seed;
+  ma_info->nmodels = nmodels;
+  ma_info->pyCA = anal;
+  ma_info->datatype = datatype;
+  ma_info->weightOption = weightOption;
+
+  // assign default priors
+  ma_info->priors = createDefaultPriors(ma_info);
+  for (int i = 0; i < nmodels; i++) {
+    int prSize = ma_info->priors[i].size();
+    numParms.push_back(prSize / prCols);
+  }
+
+  ma_info->actual_parms = numParms;
+
+  std::vector<python_continuous_model_result> res(nmodels);
+  for (int i = 0; i < nmodels; i++) {
+    res[i].model = models[i];
+    res[i].nparms = numParms[i];
+    res[i].parms.assign(res[i].nparms, BMDS_MISSING);
+    res[i].cov.assign(res[i].nparms*res[i].nparms, BMDS_MISSING);
+  }
+
+  ma_res->nmodels = nmodels;
+  ma_res->models = res;
+
+  struct BMDSMA_results bmdsRes;
+  bmdsRes.BMD.assign(nmodels, BMDS_MISSING);
+  bmdsRes.BMDL.assign(nmodels, BMDS_MISSING);
+  bmdsRes.BMDU.assign(nmodels, BMDS_MISSING);
+  bmdsRes.ebLower.assign(anal.n, BMDS_MISSING);
+  bmdsRes.ebUpper.assign(anal.n, BMDS_MISSING);
+  bmdsRes.BMD_MA = BMDS_MISSING;
+  bmdsRes.BMDL_MA = BMDS_MISSING;
+  bmdsRes.BMDU_MA = BMDS_MISSING;
+
+  ma_res->bmdsRes = bmdsRes;
+
+}
+
 
 void createMultitumorAnalysis(
     int BMD_type, double BMR, double alpha, std::vector<std::vector<double>> doses,
