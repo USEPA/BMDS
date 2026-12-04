@@ -80,7 +80,9 @@ class TestNestedLogistic:
         analysis = nested_dichotomous.NestedLogistic(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
-        assert result.bmd > 0
+        assert result.bmd == pytest.approx(6.137091, abs=0.005)
+        assert result.bmdl == pytest.approx(4.567958, abs=0.005)
+        assert result.bmdu == pytest.approx(9.205636, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
 
