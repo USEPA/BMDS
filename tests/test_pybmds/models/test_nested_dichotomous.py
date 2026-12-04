@@ -192,7 +192,9 @@ class TestNctr:
         analysis = nested_dichotomous.Nctr(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
-        assert result.bmd > 0
+        assert result.bmd == pytest.approx(7.876428, abs=0.005)
+        assert result.bmdl == pytest.approx(3.938221, abs=0.005)
+        assert result.bmdu == pytest.approx(11.81464, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
 
