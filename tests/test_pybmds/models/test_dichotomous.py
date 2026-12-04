@@ -72,18 +72,24 @@ class TestBmdModelDichotomous:
         assert result.gof.expected == pytest.approx(probabilities * np.asarray(model.dataset.ns))
 
     def test_risk_type(self, ddataset2):
+        # Allow for small differences in the calculated confidence limits.
+        tolerance = 0.005
+
         # extra (default)
         model = dichotomous.Logistic(dataset=ddataset2)
-        resp1 = model.execute()
+        extra = model.execute()
         assert model.settings.bmr_type is DichotomousRiskType.ExtraRisk
+        assert extra.bmd == pytest.approx(69.584, abs=tolerance)
+        assert extra.bmdl == pytest.approx(61.194, abs=tolerance)
+        assert extra.bmdu == pytest.approx(77.947, abs=tolerance)
 
         # added
         model = dichotomous.Logistic(dataset=ddataset2, settings=dict(bmr_type=0))
-        resp2 = model.execute()
+        added = model.execute()
         assert model.settings.bmr_type is DichotomousRiskType.AddedRisk
-
-        assert not np.isclose(resp1.bmd, resp2.bmd)
-        assert resp1.bmd < resp2.bmd
+        assert added.bmd == pytest.approx(69.926, abs=tolerance)
+        assert added.bmdl == pytest.approx(61.808, abs=tolerance)
+        assert added.bmdu == pytest.approx(78.118, abs=tolerance)
 
     @pytest.mark.mpl_image_compare
     def test_dichotomous_plot(self, ddataset2):
