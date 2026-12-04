@@ -1304,7 +1304,8 @@ void scale_dichoParms(int model, Eigen::VectorXd &parms) {
 }
 
 void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results *bmdsRes) {
-  double *adj = new double[res->nparms];  // adjustments for transformed parameters
+  std::vector<double> temp_adj(res->nparms);
+  double *adj = temp_adj.data();  // adjustments for transformed parameters
   int diagInd = 0;                        // 1d index of 2d diagonal location
   double tmp = 0;                         // used for tmp calculations
 
@@ -1358,7 +1359,6 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
     }
   }
 
-  delete[] adj;
 }
 
 void BMDS_ENTRY_API __stdcall runBMDSContAnalysis(
@@ -1511,7 +1511,8 @@ void rescale_contParms(int model, int nparms, double *parms) {
 }
 
 void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *bmdsRes) {
-  double *adj = new double[res->nparms];  // adjustments for transformed parameters
+  std::vector<double> temp_adj(res->nparms);
+  double *adj = temp_adj.data();  // adjustments for transformed parameters
   int diagInd = 0;                        // 1d index of 2d diagonal location
   double tmp = 0;                         // used for tmp calculations
 
@@ -4023,8 +4024,10 @@ void additional_cont_calcs(
 
   continuous_expected_result GOFres;
   GOFres.n = GOFanal.n;
-  GOFres.expected = new double[GOFanal.n];
-  GOFres.sd = new double[GOFanal.n];
+  std::vector<double> tmp_expected(GOFanal.n);
+  std::vector<double> tmp_sd(GOFanal.n);
+  GOFres.expected = tmp_expected.data();
+  GOFres.sd = tmp_sd.data();
 
   bool useBmdsExpectation = !*isLoud;
   if (*isLoud) {
@@ -4120,8 +4123,6 @@ void additional_cont_calcs(
     calc_contAOD(anal, &GOFanal, res, bmdsRes, aod, *countAllParmsOnBoundary);
   }
 
-  delete[] GOFres.expected;
-  delete[] GOFres.sd;
 }
 
 void continuous_expectation_LOUD(
@@ -5837,9 +5838,12 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   // required for additional calcs
   int n = D.size();
   struct dichotomous_analysis anal;
-  anal.Y = new double[n];
-  anal.doses = new double[n];
-  anal.n_group = new double[n];
+  std::vector<double> tmp_Y(n);
+  std::vector<double> tmp_doses(n);
+  std::vector<double> tmp_n_group(n);
+  anal.Y = tmp_Y.data();
+  anal.doses = tmp_doses.data();
+  anal.n_group = tmp_n_group.data();
 
   // ensure we are using scaled doses
   for (int i = 0; i < D.rows(); i++) {
@@ -5946,10 +5950,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     anal.prior = pyMA->priors[i].data();
 
     struct dichotomous_model_result res;
-    res.parms = new double[nparms];
+    std::vector<double> tmp_parms(nparms);
+    std::vector<double> tmp_cov(nparms*nparms);
+    std::vector<double> tmp_bmd_dist(1);
     res.nparms = nparms;
-    res.cov = new double[nparms * nparms];
-    res.bmd_dist = new double[1];
+    res.parms = tmp_parms.data();
+    res.cov = tmp_cov.data();
+    res.bmd_dist = tmp_bmd_dist.data();
 
     convertFromPythonDichoAnalysis(&anal, &pyMA->pyDA);
 
@@ -6659,9 +6666,12 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     CA.disttype = pyMA->loud_dist_type[i];
 
     continuous_model_result res;
-    res.parms = new double[pyRes->models[i].nparms];
-    res.cov = new double[pyRes->models[i].nparms * pyRes->models[i].nparms];
-    res.bmd_dist = new double[1];
+    std::vector<double> temp_parms(CA.parms, BMDS_MISSING);
+    std::vector<double> temp_cov(CA.parms*CA.parms, BMDS_MISSING);
+    std::vector<double> temp_bmd_dist(1, BMDS_MISSING);
+    res.parms = temp_parms.data();
+    res.cov = temp_cov.data();
+    res.bmd_dist = temp_bmd_dist.data();
     pyRes->models[i].dist_numE = 0;
     convertFromPythonContRes(&res, &pyRes->models[i]);
     res.max = pyRes->models[i].combinedLoudRes.ll;
