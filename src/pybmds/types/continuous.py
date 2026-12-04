@@ -139,13 +139,14 @@ class ContinuousModelSettings(BaseModel):
 
     @classmethod
     def docx_table_data(cls, settings: list[Self], results) -> dict:
+        confidence_levels = {f"{setting.confidence_level:.15g}" for setting in settings}
         data = {
             "Setting": "Value",
             "BMR": unique_items(settings, "bmr_text"),
             "Distribution": unique_items(settings, "distribution"),
             "Adverse Direction": unique_items(settings, "direction"),
             "Maximum Polynomial Degree": str(max(setting.degree for setting in settings)),
-            "Confidence Level (one sided)": unique_items(settings, "confidence_level"),
+            "Confidence Level (one sided)": ", ".join(sorted(confidence_levels)),
         }
         if settings[0].is_hybrid:
             data["Tail Probability"] = unique_items(settings, "tail_prob")

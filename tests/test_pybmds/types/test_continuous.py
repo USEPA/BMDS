@@ -80,6 +80,13 @@ class TestContinuousModelSettings:
         settings = ContinuousModelSettings(bmr=bmr, bmr_type=bmr_type)
         assert settings.bmr_text == expected_text
 
+    def test_docx_confidence_level_display(self):
+        settings = [ContinuousModelSettings(alpha=alpha) for alpha in (0.025, 0.07, 0.07)]
+
+        data = ContinuousModelSettings.docx_table_data(settings, results=None)
+
+        assert data["Confidence Level (one sided)"] == "0.93, 0.975"
+
     def test_no_extra(self):
         with pytest.raises(ValidationError):
             ContinuousModelSettings(foo=123)
