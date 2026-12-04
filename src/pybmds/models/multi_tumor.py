@@ -198,6 +198,15 @@ class Multitumor:
         return settings
 
     def to_cpp(self) -> MultitumorAnalysis:
+        for dataset in self.datasets:
+            if all(
+                incidence == n for incidence, n in zip(dataset.incidences, dataset.ns, strict=True)
+            ):
+                raise ValueError(
+                    "Multitumor analysis cannot include a tumor with "
+                    "100% incidence in every dose group."
+                )
+
         all_settings = self._build_model_settings()
         dataset_models = []
         dataset_results = []
