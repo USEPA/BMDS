@@ -2231,10 +2231,10 @@ void runPythonContLoud() {
   double BMRF = 1.0;  // 1.0;
   int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
                       // hybrid_added   from src/include/cmodeldefs.h
-  int iter = 5;
-  int burnin = 2;
+  int iter = 20000;
+  int burnin = 5000;
   int chains = 4;
-  long seed = 0;
+  long seed = 123456;
 
   int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
   int prCols = 5;

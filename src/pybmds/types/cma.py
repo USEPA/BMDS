@@ -114,7 +114,14 @@ class ContinuousModelAverage:
         result.dist_numE = 200
 
         result.post_probs = [0.0] * result.nmodels
-        result.models = [bmdscore.python_continuous_model_result() for _ in range(result.nmodels)]
+        models_list = []
+        for n_parms in average.nparms:
+            model_res = bmdscore.python_continuous_model_result()
+            model_res.nparms = n_parms
+            model_res.parms = [0.0] * n_parms
+            model_res.cov = [0.0] * (n_parms * n_parms)
+            models_list.append(model_res)
+        result.models = models_list
 
         result.bmdsRes = bmdsRes
 
@@ -126,6 +133,12 @@ class ContinuousModelAverage:
         self.bmdsRes = result.bmdsRes  # use this version; copied on assignment above
 
     def execute(self) -> "ContinuousModelAverageResult":
+        print("DEBUG average.nparms:", self.average.nparms)
+        print(
+            "DEBUG result.models:",
+            [(m.nparms, len(m.parms), len(m.cov)) for m in self.result.models],
+        )
+        print(inspect_cpp_obj(self.average))
         bmdscore.pythonBMDSLoud(self.average, self.result)
         return self
 
