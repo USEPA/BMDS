@@ -3978,44 +3978,50 @@ void additional_cont_calcs(
   // if not suff_stat, then convert
   struct continuous_analysis GOFanal;
   // arrays are needed for conversion to suff_stat
-  double *doses = (double *)malloc(anal->n * sizeof(double));
-  double *means = (double *)malloc(anal->n * sizeof(double));
-  double *n_group = (double *)malloc(anal->n * sizeof(double));
-  double *sd = (double *)malloc(anal->n * sizeof(double));
-  for (int i = 0; i < anal->n; i++) {
-    means[i] = anal->Y[i];
-    doses[i] = anal->doses[i];
-  }
-  bool isIncreasing = true;
-  double BMR = BMDS_MISSING;
-  double tail_prob = BMDS_MISSING;
-  int disttype = BMDS_MISSING;
-  double alpha = BMDS_MISSING;
-  int samples = BMDS_MISSING;
-  int degree = BMDS_MISSING;
-  int burnin = BMDS_MISSING;
-  int parms = BMDS_MISSING;
-  int prior_cols = BMDS_MISSING;
+//  double *doses = (double *)malloc(anal->n * sizeof(double));
+//  double *means = (double *)malloc(anal->n * sizeof(double));
+//  double *n_group = (double *)malloc(anal->n * sizeof(double));
+//  double *sd = (double *)malloc(anal->n * sizeof(double));
+//  for (int i = 0; i < anal->n; i++) {
+//    means[i] = anal->Y[i];
+//    doses[i] = anal->doses[i];
+//  }
+
+  std::vector<double> doses;
+  std::vector<double> means;
+  std::vector<double> n_group;
+  std::vector<double> sd;
 
   if (anal->suff_stat) {
     GOFanal = *anal;
   } else {
+    // only allocate and copy when conversion is actually needed
+    doses.assign(anal->doses, anal->doses + anal->n);
+    means.assign(anal->Y, anal->Y + anal->n);
+    n_group.resize(anal->n);
+    sd.resize(anal->n);
+
     // copy analysis and convert to suff_stat
+    GOFanal.model = anal->model;
     GOFanal.n = anal->n;
-    GOFanal.doses = doses;
-    GOFanal.Y = means;
-    GOFanal.n_group = n_group;
-    GOFanal.sd = sd;
-    GOFanal.isIncreasing = isIncreasing;
-    GOFanal.BMR = BMR;
-    GOFanal.tail_prob = tail_prob;
-    GOFanal.disttype = disttype;
-    GOFanal.alpha = alpha;
-    GOFanal.samples = samples;
-    GOFanal.degree = degree;
-    GOFanal.burnin = burnin;
-    GOFanal.parms = parms;
-    GOFanal.prior_cols = prior_cols;
+    //GOFanal.doses = doses;
+    //GOFanal.Y = means;
+    //GOFanal.n_group = n_group;
+    //GOFanal.sd = sd;
+    GOFanal.doses = doses.data();
+    GOFanal.Y = means.data();
+    GOFanal.n_group = n_group.data();
+    GOFanal.sd = sd.data();
+    GOFanal.isIncreasing = true;
+    GOFanal.BMR = BMDS_MISSING;
+    GOFanal.tail_prob = BMDS_MISSING;
+    GOFanal.disttype = BMDS_MISSING;
+    GOFanal.alpha = BMDS_MISSING;
+    GOFanal.samples = BMDS_MISSING;
+    GOFanal.degree = BMDS_MISSING;
+    GOFanal.burnin = BMDS_MISSING;
+    GOFanal.parms = BMDS_MISSING;
+    GOFanal.prior_cols = BMDS_MISSING;
     GOFanal.disttype = distribution::normal;  // needed for all distrubutions to avoid error in ln
                                               // conversion to suff_stats
     bmdsConvertSStat(anal, &GOFanal, true);
@@ -4238,20 +4244,22 @@ void additional_dicho_calcs(
   gofData.parms = anal->parms;
 
   struct dichotomous_PGOF_result gofRes;
-  double *gofExpected = (double *)malloc(anal->n * sizeof(double));
-  double *gofResidual = (double *)malloc(anal->n * sizeof(double));
-  double gofTestStat = BMDS_MISSING;
-  double gofPVal = BMDS_MISSING;
-  double gofDF = BMDS_MISSING;
-  double *ebUpper = (double *)malloc(anal->n * sizeof(double));
-  double *ebLower = (double *)malloc(anal->n * sizeof(double));
-  gofRes.n = anal->n;
-  gofRes.expected = gofExpected;
-  gofRes.residual = gofResidual;
-  gofRes.test_statistic = gofTestStat;
+  std::vector<double> gofExpected(anal->n);
+  std::vector<double> gofResidual(anal->n);
 
-  gofRes.p_value = gofPVal;
-  gofRes.df = gofDF;
+  //double *gofExpected = (double *)malloc(anal->n * sizeof(double));
+  //double *gofResidual = (double *)malloc(anal->n * sizeof(double));
+  //double gofTestStat = BMDS_MISSING;
+  //double gofPVal = BMDS_MISSING;
+  //double gofDF = BMDS_MISSING;
+  //double *ebUpper = (double *)malloc(anal->n * sizeof(double));
+  //double *ebLower = (double *)malloc(anal->n * sizeof(double));
+  gofRes.n = anal->n;
+  gofRes.expected = gofExpected.data();
+  gofRes.residual = gofResidual.data();
+  gofRes.test_statistic = BMDS_MISSING;
+  gofRes.p_value = BMDS_MISSING;
+  gofRes.df = BMDS_MISSING;
 
   compute_dichotomous_pearson_GOF(&gofData, &gofRes);
 
