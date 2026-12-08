@@ -65,30 +65,23 @@ class BmdModelDichotomous(BmdModel):
             model_settings.priors = get_dichotomous_prior(
                 self.bmd_model_class, prior_class=prior_class
             )
-        if model_settings.priors.prior_class is PriorClass.bayesian_loud:
-            model_settings = DichotomousModelSettings.model_validate(
-                {
-                    field: getattr(model_settings, field)
-                    for field in DichotomousModelSettings.model_fields
-                }
-            )
-
-        return model_settings
+        return DichotomousModelSettings.model_validate(model_settings)
 
     def _build_inputs(self) -> DichotomousAnalysis:
+        settings = DichotomousModelSettings.model_validate(self.settings)
         return DichotomousAnalysis(
             model=self.bmd_model_class,
             dataset=self.dataset,
-            priors=self.settings.priors,
-            BMD_type=self.settings.bmr_type,
-            BMR=self.settings.bmr,
-            alpha=self.settings.alpha,
-            degree=self.settings.degree,
-            samples=self.settings.samples,
-            burnin=self.settings.burnin,
-            n_chains=self.settings.n_chains,
-            seed=self.settings.seed,
-            count_all_parameters_on_boundary=self.settings.count_all_parameters_on_boundary,
+            priors=settings.priors,
+            BMD_type=settings.bmr_type,
+            BMR=settings.bmr,
+            alpha=settings.alpha,
+            degree=settings.degree,
+            samples=settings.samples,
+            burnin=settings.burnin,
+            n_chains=settings.n_chains,
+            seed=settings.seed,
+            count_all_parameters_on_boundary=settings.count_all_parameters_on_boundary,
         )
 
     def execute(self, slope_factor: bool = False) -> DichotomousResult:

@@ -156,8 +156,8 @@ void runDichoLoudAnalysis() {
   double alpha = 0.05;
   int weightOption = 3;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
 
-  int iter = 5;
-  int burnin = 2;
+  int iter = 1000;
+  int burnin = 100;
   int chains = 1;
   long seed = 0;
 

@@ -2109,8 +2109,8 @@ void runPythonDichoLoud() {
   double alpha = 0.05;
   int weightOption = 3;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
 
-  int iter = 5;
-  int burnin = 2;
+  int iter = 1000;
+  int burnin = 100;
   int chains = 4;
 
   /////////////////////////////////////////////////
@@ -2223,8 +2223,8 @@ void runPythonContLoud() {
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
   int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
-  int iter = 5;
-  int burnin = 2;
+  int iter = 1000;
+  int burnin = 100;
   int chains = 4;
   long seed = 0;
 

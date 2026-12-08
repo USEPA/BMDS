@@ -56,7 +56,7 @@ class TestBmdModelDichotomous:
     def test_standalone_loud(self, ddataset2):
         model = dichotomous.Logistic(
             dataset=ddataset2,
-            settings={"priors": PriorClass.bayesian_loud, "samples": 500, "burnin": 50},
+            settings={"priors": PriorClass.bayesian_loud, "samples": 1000, "burnin": 100},
         )
 
         result = model.execute()
