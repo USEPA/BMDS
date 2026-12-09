@@ -3,7 +3,7 @@ from enum import IntEnum
 from typing import Annotated, NamedTuple, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import bmdscore, constants
 from ..constants import BMDS_BLANK_VALUE, BOOL_YES_NO, ContinuousModelChoices, Dtype
@@ -12,6 +12,7 @@ from ..utils import ff, multi_lstrip, pretty_table, unique_items
 from .common import (
     BOUND_FOOTNOTE,
     CONTINUOUS_TEST_FOOTNOTES,
+    LoudModelSettings,
     NumpyFloatArray,
     NumpyIntArray,
     clean_array,
@@ -51,7 +52,6 @@ class ContinuousRiskType(IntEnum):
     PointEstimate = 4
     Extra = 5  # Not used
     HybridExtra = 6
-    HybridAdded = 7
 
 
 _bmr_text_map = {
@@ -61,11 +61,10 @@ _bmr_text_map = {
     ContinuousRiskType.PointEstimate: "{} Point Estimation",
     ContinuousRiskType.Extra: "{} Extra",
     ContinuousRiskType.HybridExtra: "{} Hybrid Extra",
-    ContinuousRiskType.HybridAdded: "{} Hybrid Added",
 }
 
 
-class ContinuousModelSettings(BaseModel):
+class ContinuousModelSettings(LoudModelSettings):
     name: str = ""  # override model name
     bmr_type: ContinuousRiskType = ContinuousRiskType.StandardDeviation
     is_increasing: bool | None = None  # if None; autodetect used
@@ -73,30 +72,11 @@ class ContinuousModelSettings(BaseModel):
     tail_prob: Annotated[float, Field(gt=0, lt=1)] = 0.01
     disttype: constants.DistType = constants.DistType.normal
     alpha: Annotated[float, Field(gt=0, lt=1)] = 0.05
-    samples: Annotated[int, Field(ge=0, le=100000)] = 50000
-    burnin: Annotated[int, Field(ge=5, le=20000)] = 5000
-    n_chains: Annotated[int, Field(ge=1, le=4)] = 1
     seed: Annotated[int, Field(ge=0, le=2_147_483_647)] = 0
     degree: Annotated[int, Field(ge=0, le=8)] = 0  # polynomial only
-    priors: PriorClass | ModelPriors | None = None  # if None; default used
     loud_priors_tbl: str | None = None
     count_all_parameters_on_boundary: bool = False
     verbose_name: str | None = None
-
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="after")
-    def validate_loud_mcmc_settings(self) -> Self:
-        prior_class = (
-            self.priors.prior_class if isinstance(self.priors, ModelPriors) else self.priors
-        )
-        if prior_class is PriorClass.bayesian_loud:
-            total_samples = self.samples * self.n_chains
-            if total_samples > 100_000:
-                raise ValueError("LOUD total samples across all chains cannot exceed 100000.")
-            if self.burnin > 0.2 * self.samples:
-                raise ValueError("LOUD burnin cannot exceed 20% of samples per chain.")
-        return self
 
     @property
     def bmr_text(self) -> str:
@@ -116,7 +96,7 @@ class ContinuousModelSettings(BaseModel):
 
     @property
     def is_hybrid(self) -> bool:
-        return self.bmr_type in [ContinuousRiskType.HybridExtra, ContinuousRiskType.HybridAdded]
+        return self.bmr_type == ContinuousRiskType.HybridExtra
 
     @property
     def modeling_approach(self) -> str:
@@ -141,13 +121,14 @@ class ContinuousModelSettings(BaseModel):
 
     @classmethod
     def docx_table_data(cls, settings: list[Self], results) -> dict:
+        confidence_levels = {f"{setting.confidence_level:.15g}" for setting in settings}
         data = {
             "Setting": "Value",
             "BMR": unique_items(settings, "bmr_text"),
             "Distribution": unique_items(settings, "distribution"),
             "Adverse Direction": unique_items(settings, "direction"),
             "Maximum Polynomial Degree": str(max(setting.degree for setting in settings)),
-            "Confidence Level (one sided)": unique_items(settings, "confidence_level"),
+            "Confidence Level (one sided)": ", ".join(sorted(confidence_levels)),
         }
         if settings[0].is_hybrid:
             data["Tail Probability"] = unique_items(settings, "tail_prob")
@@ -190,8 +171,8 @@ class ContinuousAnalysis(BaseModel):
     tail_prob: float
     disttype: constants.DistType
     alpha: float
-    samples: int
-    burnin: int
+    samples: int | None
+    burnin: int | None
     n_chains: int
     seed: int | None
     degree: int
@@ -231,8 +212,9 @@ class ContinuousAnalysis(BaseModel):
         analysis.degree = self.degree
         analysis.disttype = self.disttype.value
         analysis.alpha = self.alpha
-        analysis.samples = self.samples
-        analysis.burnin = self.burnin
+        if self.priors.prior_class is PriorClass.bayesian_loud:
+            analysis.samples = self.samples
+            analysis.burnin = self.burnin
         if hasattr(analysis, "chains"):
             analysis.chains = self.n_chains
         if self.seed is not None and hasattr(analysis, "seed"):

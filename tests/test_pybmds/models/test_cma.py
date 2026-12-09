@@ -71,8 +71,8 @@ class TestContinuousMa:
     def test_continuous_individual_loud_ma_uses_individual_data(self, cidataset):
         session = pybmds.Session(dataset=cidataset)
         session.add_model(pybmds.Models.Power, {"priors": PriorClass.bayesian_loud})
-        session.models[0].settings.samples = 20
-        session.models[0].settings.burnin = 5
+        session.models[0].settings.samples = 1000
+        session.models[0].settings.burnin = 100
         session.models[0].prepare_for_loud_model_average()
         session.add_model_averaging()
 

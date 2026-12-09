@@ -3,7 +3,7 @@ from enum import IntEnum
 from typing import Annotated, NamedTuple, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import bmdscore, constants
 from ..constants import BOOL_YES_NO, DichotomousModelChoices
@@ -11,6 +11,7 @@ from ..datasets import DichotomousDataset
 from ..utils import ff, multi_lstrip, pretty_table, unique_items
 from .common import (
     BOUND_FOOTNOTE,
+    LoudModelSettings,
     NumpyFloatArray,
     NumpyIntArray,
     clean_array,
@@ -49,33 +50,14 @@ _bmr_text_map = {
 }
 
 
-class DichotomousModelSettings(BaseModel):
+class DichotomousModelSettings(LoudModelSettings):
     name: str = ""  # override model name
     bmr: Annotated[float, Field(gt=0)] = 0.1
     alpha: Annotated[float, Field(gt=0, lt=1)] = 0.05
     bmr_type: DichotomousRiskType = DichotomousRiskType.ExtraRisk
     degree: Annotated[int, Field(ge=0, le=8)] = 0  # multistage only
-    samples: Annotated[int, Field(ge=0, le=100000)] = 50000
-    burnin: Annotated[int, Field(ge=5, le=20000)] = 5000
-    n_chains: Annotated[int, Field(ge=1, le=4)] = 1
     seed: Annotated[int, Field(ge=0, le=2_147_483_647)] = 0
-    priors: PriorClass | ModelPriors | None = None  # if None; default used
     count_all_parameters_on_boundary: bool = False
-
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="after")
-    def validate_loud_mcmc_settings(self) -> Self:
-        prior_class = (
-            self.priors.prior_class if isinstance(self.priors, ModelPriors) else self.priors
-        )
-        if prior_class is PriorClass.bayesian_loud:
-            total_samples = self.samples * self.n_chains
-            if total_samples > 100_000:
-                raise ValueError("LOUD total samples across all chains cannot exceed 100000.")
-            if self.burnin > 0.2 * self.samples:
-                raise ValueError("LOUD burnin cannot exceed 20% of samples per chain.")
-        return self
 
     @property
     def bmr_text(self) -> str:
@@ -136,8 +118,8 @@ class DichotomousAnalysis(BaseModel):
     BMR: float
     alpha: float
     degree: int
-    samples: int
-    burnin: int
+    samples: int | None
+    burnin: int | None
     n_chains: int
     seed: int | None
     count_all_parameters_on_boundary: bool
@@ -170,8 +152,9 @@ class DichotomousAnalysis(BaseModel):
         analysis.BMR = self.BMR
         analysis.alpha = self.alpha
         analysis.degree = self.degree
-        analysis.samples = self.samples
-        analysis.burnin = self.burnin
+        if self.priors.prior_class is PriorClass.bayesian_loud:
+            analysis.samples = self.samples
+            analysis.burnin = self.burnin
         if hasattr(analysis, "chains"):
             analysis.chains = self.n_chains
         if self.seed is not None and hasattr(analysis, "seed"):

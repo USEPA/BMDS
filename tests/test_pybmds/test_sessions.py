@@ -447,8 +447,8 @@ class TestSession:
             "disttype": DistType.normal,
             "priors": PriorClass.bayesian_loud,
             "n_chains": 1,
-            "samples": 25,
-            "burnin": 5,
+            "samples": 2500,
+            "burnin": 100,
             "seed": 0,
         }
         session.add_model(Models.Power, settings)
@@ -1000,7 +1000,7 @@ class TestSessionPlot:
             weight_option=1,
             settings=dict(
                 n_chains=4,
-                samples=1000,
+                samples=2500,
                 burnin=200,
                 seed=0,
                 bmr_type=pybmds.ContinuousRiskType.RelativeDeviation,

@@ -134,8 +134,8 @@ class TestBmdModelContinuous:
             settings={
                 "disttype": DistType.normal,
                 "priors": PriorClass.bayesian_loud,
-                "samples": 500,
-                "burnin": 50,
+                "samples": 1000,
+                "burnin": 100,
             },
         )
 

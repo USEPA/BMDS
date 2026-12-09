@@ -106,7 +106,7 @@ int main(void) {
 //
 // }
 //
-////1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 = hybrid_added
+////1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 //
 // void contRuns(){
 //
@@ -146,8 +146,7 @@ int main(void) {
 //    anal.disttype = normal;  //normal, normal_ncv, log_normal
 //    anal.alpha = 0.05;
 //    anal.BMR = 1.0;
-//    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7
-//    = hybrid_added
+//    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 //  for (int j = 0; j<numDatasets; j++){
 //
 ////    int i=0;
@@ -171,8 +170,7 @@ int main(void) {
 ////    anal.disttype = normal;  //normal, normal_ncv, log_normal
 ////    anal.alpha = 0.05;
 ////    anal.BMR = 1.0;
-////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra,
-/// 7 = hybrid_added
+////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 //
 //
 //    runCompleteContAnalysis_new(&anal, inData[i].numRows, modelType, restricted, detectAdvDir);
@@ -199,8 +197,7 @@ int main(void) {
 ////    anal.disttype = normal;  //normal, normal_ncv, log_normal
 ////    anal.alpha = 0.05;
 ////    anal.BMR = 1.0;
-////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra,
-/// 7 = hybrid_added
+////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 ////
 ////
 ////    runCompleteContAnalysis_new(&anal, inData[i].numRows, modelType, restricted, detectAdvDir);
@@ -2112,8 +2109,8 @@ void runPythonDichoLoud() {
   double alpha = 0.05;
   int weightOption = 3;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
 
-  int iter = 5;
-  int burnin = 2;
+  int iter = 1000;
+  int burnin = 100;
   int chains = 4;
 
   /////////////////////////////////////////////////
@@ -2225,10 +2222,9 @@ void runPythonContLoud() {
 
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
-  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
-                      // hybrid_added   from src/include/cmodeldefs.h
-  int iter = 5;
-  int burnin = 2;
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
+  int iter = 1000;
+  int burnin = 100;
   int chains = 4;
   long seed = 0;
 
@@ -2369,7 +2365,7 @@ void runPythonContLoud() {
 
   //  anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra,
-                             // 6 = hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                             // 6 = hybrid_extra. See src/include/cmodeldefs.h.
   anal.BMR = BMRF;
   //  anal.samples = 0;  // num MCMC samples
   //  anal.tail_prob = 0.01;
@@ -2463,8 +2459,7 @@ void runOldContAnalysis() {
 
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
-  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
-                      // hybrid_added   from src/include/cmodeldefs.h
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
   ////////////////////////////////////////////////
   // cont data - suff stat: dose, Y, N, SD
   // cont data - individual: dose, response
@@ -3292,7 +3287,7 @@ void runOldContAnalysis() {
   }
   anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 =
-                             // hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                             // hybrid_extra. See src/include/cmodeldefs.h.
   anal.BMR = BMRF;
   anal.samples = 0;  // num MCMC samples
   anal.tail_prob = 0.01;
@@ -3551,8 +3546,7 @@ void runPythonContAnalysis() {
 
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
-  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
-                      // hybrid_added   from src/include/cmodeldefs.h
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
   ////////////////////////////////////////////////
   // cont data - suff stat: dose, Y, N, SD
   // cont data - individual: dose, response
@@ -4277,7 +4271,7 @@ void runPythonContAnalysis() {
 
   anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 =
-                             // hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                             // hybrid_extra. See src/include/cmodeldefs.h.
   anal.BMR = BMRF;
   anal.samples = 0;  // num MCMC samples
   anal.tail_prob = 0.01;

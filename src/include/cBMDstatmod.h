@@ -113,8 +113,6 @@ std::vector<double> cBMDModel<LL, PR>::bound_fix(
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       return this->log_likelihood.bmd_start_hybrid_extra_clean(x, BMRF, BMD, isInc, tail_prob);
       break;
-    case CONTINUOUS_BMD_HYBRID_ADDED:
-
     default:
       return x;
       break;
@@ -160,8 +158,6 @@ double cBMDModel<LL, PR>::equality_constraint(
       break;
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       returnV = this->log_likelihood.bmd_hybrid_extra_bound(theta, BMD, BMRF, isInc, advP);
-      break;
-    case CONTINUOUS_BMD_HYBRID_ADDED:
       break;
     default:
       break;
@@ -209,8 +205,6 @@ double cBMDModel<LL, PR>::returnBMD(
       break;
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       returnV = this->log_likelihood.bmd_hybrid_extra(theta, BMRF, isInc, advP);
-      break;
-    case CONTINUOUS_BMD_HYBRID_ADDED:
       break;
     default:
       break;
