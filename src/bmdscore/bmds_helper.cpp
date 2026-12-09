@@ -3045,7 +3045,9 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
 
   //Validate output counts don't exceed allocated buffer sizes before copying back
   if (res.nparms < 0 || static_cast<std::size_t>(res.nparms) != nparms) {
-    throw std::length_error("res.nparms changed unexpectedly during runBMDSContAnalysis");
+    if (res.model != cont_model::exp_3){
+      throw std::length_error("res.nparms changed unexpectedly during runBMDSContAnalysis");
+    }
   }
   if (res.dist_numE < 0 || static_cast<std::size_t>(res.dist_numE) != dist_numE) {
     throw std::length_error("res.dist_numE changed unexpectedly during runBMDSContAnalysis");
