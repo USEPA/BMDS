@@ -76,7 +76,7 @@ class TestNestedLogistic:
         assert m.settings.priors.get_prior("rho").min_value == 0
 
     def test_execute(self, nd_dataset4):
-        # add seed for reproducibility
+        # Seed the goodness-of-fit bootstrap.
         analysis = nested_dichotomous.NestedLogistic(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
@@ -188,7 +188,7 @@ class TestNctr:
         assert m.settings.priors.get_prior("rho").min_value == 0
 
     def test_execute(self, nd_dataset4):
-        # add seed for reproducibility
+        # Seed the goodness-of-fit bootstrap.
         analysis = nested_dichotomous.Nctr(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True

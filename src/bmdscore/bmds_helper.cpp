@@ -2221,10 +2221,10 @@ void convertToPythonDichoRes(
   const std::size_t nparms = static_cast<std::size_t>(res->nparms);
   const std::size_t dist_numE = static_cast<std::size_t>(res->dist_numE);
 
-  if (nparms > 0 && nparms > std::numeric_limits<std::size_t>::max() / nparms) {
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
     throw std::overflow_error("Covariance matrix size overflow");
   }
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("bmd_dist array size overflow");
   }
 
@@ -2293,7 +2293,7 @@ void convertFromPythonDichoAnalysis(
   const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
 
   // Check for integer overflow before computing prior array size
-  if (parms > 0 && prior_cols > std::numeric_limits<std::size_t>::max() / parms) {
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
     throw std::overflow_error("Prior matrix size overflow");
   }
   const std::size_t prior_size = parms * prior_cols;
@@ -2352,10 +2352,10 @@ void convertFromPythonDichoRes(
   const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
 
   // Check for integer overflow before computing array sizes
-  if (nparms > 0 && nparms > std::numeric_limits<std::size_t>::max() / nparms) {
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
     throw std::overflow_error("Covariance matrix size overflow");
   }
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("bmd_dist array size overflow");
   }
 
@@ -2448,7 +2448,7 @@ void convertFromPythonDichoMAAnalysis(
     const std::size_t nparms = static_cast<std::size_t>(pyMA->nparms[i]);
     const std::size_t prior_cols = static_cast<std::size_t>(pyMA->prior_cols[i]);
 
-    if (nparms > 0 && prior_cols > std::numeric_limits<std::size_t>::max() / nparms) {
+    if (nparms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / nparms) {
       throw std::overflow_error("Model prior matrix size overflow");
     }
 
@@ -2484,7 +2484,7 @@ void convertFromPythonDichoMARes(
   const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
 
   // Check for integer overflow before computing bmd_dist size
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("bmd_dist array size overflow");
   }
   const std::size_t bmd_dist_size = dist_numE * 2;
@@ -2535,7 +2535,7 @@ void convertFromPythonContAnalysis(
   const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
 
   // Check for integer overflow before computing prior array size
-  if (parms > 0 && prior_cols > std::numeric_limits<std::size_t>::max() / parms) {
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
     throw std::overflow_error("Prior matrix size overflow");
   }
   const std::size_t prior_size = parms * prior_cols;
@@ -2620,10 +2620,10 @@ void convertFromPythonContRes(
   const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
 
   // Check for integer overflow before computing array sizes
-  if (nparms > 0 && nparms > std::numeric_limits<std::size_t>::max() / nparms) {
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
     throw std::overflow_error("Covariance matrix size overflow");
   }
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("bmd_dist array size overflow");
   }
 
@@ -2684,10 +2684,10 @@ void convertToPythonContRes(
   const std::size_t dist_numE = static_cast<std::size_t>(res->dist_numE);
 
   // Check for integer overflow before computing array lengths
-  if (nparms > 0 && nparms > std::numeric_limits<std::size_t>::max() / nparms) {
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
     throw std::overflow_error("Covariance matrix size overflow");
   }
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("bmd_dist array size overflow");
   }
 
@@ -2757,13 +2757,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
   const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
 
   // Check for integer overflow before computing buffer sizes
-  if (parms > 0 && prior_cols > std::numeric_limits<std::size_t>::max() / parms) {
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
     throw std::overflow_error("pyAnal prior matrix size overflow");
   }
-  if (nparms > 0 && nparms > std::numeric_limits<std::size_t>::max() / nparms) {
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
     throw std::overflow_error("pyRes covariance matrix size overflow");
   }
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("pyRes bmd_dist size overflow");
   }
 
@@ -2835,10 +2835,10 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
   const std::size_t da_prior_cols = static_cast<std::size_t>(pyMA->pyDA.prior_cols);
 
   // Overflow checks before computing buffer sizes
-  if (da_parms > 0 && da_prior_cols > std::numeric_limits<std::size_t>::max() / da_parms) {
+  if (da_parms > 0 && da_prior_cols > (std::numeric_limits<std::size_t>::max)() / da_parms) {
     throw std::overflow_error("pyDA prior matrix size overflow");
   }
-  if (res_dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (res_dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("pyRes dist_numE size overflow");
   }
 
@@ -2884,10 +2884,10 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
     const std::size_t m_nparms = static_cast<std::size_t>(pyModel.nparms);
     const std::size_t m_dist_numE = static_cast<std::size_t>(pyModel.dist_numE);
 
-    if (m_nparms > 0 && m_nparms > std::numeric_limits<std::size_t>::max() / m_nparms) {
+    if (m_nparms > 0 && m_nparms > (std::numeric_limits<std::size_t>::max)() / m_nparms) {
       throw std::overflow_error("pyRes->models[i] covariance size overflow");
     }
-    if (m_dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+    if (m_dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
       throw std::overflow_error("pyRes->models[i] bmd_dist size overflow");
     }
 
@@ -2982,13 +2982,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
   const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
 
   // Check for integer overflow before computing buffer sizes
-  if (parms > 0 && prior_cols > std::numeric_limits<std::size_t>::max() / parms) {
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
     throw std::overflow_error("pyAnal prior matrix size overflow");
   }
-  if (nparms > 0 && nparms > std::numeric_limits<std::size_t>::max() / nparms) {
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
     throw std::overflow_error("pyRes covariance matrix size overflow");
   }
-  if (dist_numE > std::numeric_limits<std::size_t>::max() / 2) {
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
     throw std::overflow_error("pyRes bmd_dist size overflow");
   }
 
@@ -3059,7 +3059,7 @@ void determineAdvDir(struct python_continuous_analysis *pyAnal) {
   const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
 
   // Check for integer overflow before computing prior buffer size
-  if (parms > 0 && prior_cols > std::numeric_limits<std::size_t>::max() / parms) {
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
     throw std::overflow_error("pyAnal prior matrix size overflow");
   }
   const std::size_t prior_size = parms * prior_cols;
