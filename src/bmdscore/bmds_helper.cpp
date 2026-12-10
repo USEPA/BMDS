@@ -7272,7 +7272,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   std::vector<double> tmpYp(Nobs);  // incidence (positive dependent var)
   std::vector<double> tmpYn(Nobs);  // negative dependent var
   std::vector<double> tmpy(2);
-  Eigen::Matrix2d tmpvcv(2, 2);
 
   index = 0;
   // convert nested data to dichotomous data
@@ -7296,6 +7295,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 
   if (pyAnal->model == nlogistic) {
     //  compute initial estimates
+    Eigen::Matrix2d tmpvcv = Eigen::Matrix2d::Zero();
     double ymin = 1.0;
     for (int i = 0; i < ngrp; i++) {
       W = tmpYp[i] / (tmpYp[i] + tmpYn[i]);
