@@ -306,8 +306,18 @@ class TestSession:
             np.testing.assert_array_equal(
                 average.results.posteriors, average.structs.result.post_probs
             )
+            if priors is None and option == "bridge":
+                weights = average.results.posteriors.copy()
+                draws = average.structs.result.bmd_dist
+                assert len(draws) > 0
+                repeated = execute(priors)
+                np.testing.assert_array_equal(repeated.results.posteriors, weights)
+                np.testing.assert_array_equal(repeated.structs.result.bmd_dist, draws)
+                np.testing.assert_array_equal(
+                    [model.combinedLoudRes.int_factor for model in repeated.structs.result.models],
+                    factors,
+                )
             if priors is not None:
-                # Bridge scores vary between runs, so compare both priors on the same scores.
                 equal_prior_weights = np.mean(
                     [expected_component(scores, np.full(2, 0.5)) for scores in score_components],
                     axis=0,

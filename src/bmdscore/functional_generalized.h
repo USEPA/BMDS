@@ -452,7 +452,7 @@ Eigen::MatrixXd run_latentslice_functional_general(
 
 void rg(
     int iter, Eigen::VectorXd mu, Eigen::MatrixXd sigma, std::vector<bool>& isNegative,
-    Eigen::MatrixXd& sample
+    Eigen::MatrixXd& sample, long seed
 );
 
 void dg(

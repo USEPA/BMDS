@@ -1808,15 +1808,14 @@ LogLikeFunction getLogLikeFunc(int ll_type) {
 
 void rg(
     int iter, Eigen::VectorXd mu, Eigen::MatrixXd sigma, std::vector<bool>& isNegative,
-    Eigen::MatrixXd& sample
+    Eigen::MatrixXd& sample, long seed
 ) {
   int dim = sample.cols();
 
   Eigen::LLT<Eigen::MatrixXd> llt(sigma);
   Eigen::MatrixXd L = llt.matrixL();
 
-  std::random_device rd;
-  std::mt19937 gen(rd());
+  std::mt19937 gen(seed);
   std::normal_distribution<> d(0, 1);
 
   Eigen::VectorXd sample_row(dim);

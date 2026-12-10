@@ -3458,7 +3458,7 @@ static double estimateLogBridgeFactor(
 
 void bridge_sample(
     Eigen::MatrixXd &R, const Eigen::MatrixXd &mu, const struct fitInput *loudIn,
-    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative
+    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative, long base_seed
 ) {
   int model_typ = getLoudModelType(loudIn->model, loudIn->dist, loudIn->datatype);
   ptr2 model_fun = choose_nonlinearity2(model_typ);
@@ -3520,7 +3520,9 @@ void bridge_sample(
 
     Eigen::MatrixXd g_estimate(loudIn->iter, log_mu.size());
 
-    rg(loudIn->iter, log_mu, log_cov, isNegative, g_estimate);
+    // Reserve chain index -1 for the model's Bridge proposal stream.
+    long proposal_seed = stableLoudSeed(base_seed, loudIn->model, loudIn->dist, -1);
+    rg(loudIn->iter, log_mu, log_cov, isNegative, g_estimate, proposal_seed);
 
     Eigen::VectorXd A = Eigen::VectorXd::Zero(R.rows());
     Eigen::VectorXd post = Eigen::VectorXd::Zero(R.rows());
@@ -5958,7 +5960,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     }
 
     // loudIn already has priorr, so no need to pass separately
-    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative);
+    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative, base_seed);
     // Use the conventional Pearson goodness-of-fit residual degrees of
     // freedom, K - p. Use the transformed model parameter count rather than
     // R.cols(), because the LOUD latent parameterization can contain redundant
@@ -6673,7 +6675,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     }
 
     // loudIn already has priorr, so no need to pass separately
-    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative);
+    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative, base_seed);
     combLoudRes->pval = pivotal_pvalue(combLoudRes->R, &loudIn, mu);
 
     // convert python_continuous_analysis to continuous_analysis

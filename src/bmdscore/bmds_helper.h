@@ -749,9 +749,7 @@ void SortNestedData(
 
 void bridge_sample(
     Eigen::MatrixXd &R, const Eigen::MatrixXd &mu, const struct fitInput *loudIn,
-    struct fitResult *loudOut,
-    //    Eigen::VectorXd (*model_fun)(const Eigen::VectorXd &, const Eigen::MatrixXd &X),
-    Eigen::MatrixXd &priorr, std::vector<bool> &isNegative
+    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative, long base_seed
 );
 
 double pivotal_pvalue(
