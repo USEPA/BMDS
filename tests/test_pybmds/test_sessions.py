@@ -114,6 +114,68 @@ class TestSession:
             df.to_excel(data_path / "reports/session-dichotomous.xlsx", index=False)
             docx.save(data_path / "reports/session-dichotomous.docx")
 
+    @pytest.mark.parametrize(
+        ("dataset_fixture", "expected_bmds", "expected_weights", "bmd_rtol"),
+        [
+            pytest.param(
+                "cidataset",
+                (150.774890184, 346.178948879, 807.389975199),
+                {
+                    "Exponential 3 (CV)": 0.065010645435,
+                    "Exponential 3 (NCV)": 0.045804722099,
+                    "Exponential 3 (Lognormal)": 0.205216279467,
+                    "Exponential 5 (CV)": 0.088096084631,
+                    "Exponential 5 (NCV)": 0.099371090392,
+                    "Exponential 5 (Lognormal)": 0.242636873629,
+                    "Hill (CV)": 0.064194452415,
+                    "Hill (NCV)": 0.058762278221,
+                    "Power (CV)": 0.072102248845,
+                    "Power (NCV)": 0.058805324865,
+                },
+                0.08,
+                id="continuous-individual",
+            ),
+            pytest.param(
+                "ddataset2",
+                (56.576117046, 65.398162233, 74.127363669),
+                {
+                    "Hill": 0.006170444322,
+                    "Gamma": 0.087178969541,
+                    "Logistic": 0.075902559917,
+                    "LogLogistic": 0.033012815779,
+                    "LogProbit": 0.010928495537,
+                    "Multistage 2": 0.000884024469,
+                    "Probit": 0.313542611016,
+                    "Quantal Linear": 0.0,
+                    "Weibull": 0.472380079419,
+                },
+                0.015,
+                id="dichotomous",
+            ),
+        ],
+    )
+    def test_default_loud_model_average_regression(
+        self, request, dataset_fixture, expected_bmds, expected_weights, bmd_rtol
+    ):
+        session = pybmds.Session(dataset=request.getfixturevalue(dataset_fixture))
+        session.add_default_bayesian_models(
+            prior_class=PriorClass.bayesian_loud,
+            settings={"seed": 421, "n_chains": 1, "samples": 5000, "burnin": 200},
+        )
+        session.execute()
+
+        average = session.model_average
+        results = average.results
+        assert [model.name() for model in average.models] == list(expected_weights)
+        assert all(model.bmdsRes.validResult for model in average.structs.result.models)
+
+        np.testing.assert_allclose(
+            [results.bmdl, results.bmd, results.bmdu], expected_bmds, rtol=bmd_rtol, atol=0
+        )
+        np.testing.assert_allclose(
+            results.posteriors, list(expected_weights.values()), rtol=1e-6, atol=1e-8
+        )
+
     def test_dichotomous_ma(self, ddataset2, data_path, rewrite_data_files):
         # make sure serialize looks correct
         session1 = pybmds.Session(dataset=ddataset2)

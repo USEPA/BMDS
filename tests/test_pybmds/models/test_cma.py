@@ -161,6 +161,54 @@ class TestContinuousMa:
         assert structs.analysis.sd == []
         assert structs.analysis.n_group == []
 
+    def test_continuous_individual_loud_power_is_independent_of_row_order(self):
+        doses = np.repeat([0, 5, 10, 20], 5)
+        responses = np.repeat([10, 12, 16, 27], 5) + np.tile([-0.8, -0.4, 0.1, 0.3, 0.9], 4)
+        grouped = np.arange(20)
+        interleaved = grouped.reshape(4, 5).T.ravel()
+        shuffled = np.random.default_rng(92).permutation(20)
+        estimates = []
+        for order in (grouped, interleaved, shuffled):
+            dataset = pybmds.ContinuousIndividualDataset(
+                doses=doses[order].tolist(), responses=responses[order].tolist()
+            )
+            model = continuous.Power(
+                dataset,
+                {
+                    "priors": PriorClass.bayesian_loud,
+                    "disttype": DistType.normal,
+                    "n_chains": 1,
+                    "samples": 1000,
+                    "burnin": 100,
+                    "seed": 421,
+                },
+            )
+            result = model.execute()
+            assert np.isfinite(result.bmd) and result.bmd > 0
+            estimates.append(result.bmd)
+
+        # With a fixed seed, allow 0.005 relative and absolute numerical error in the BMD.
+        np.testing.assert_allclose(estimates[1:], estimates[0], rtol=0.005, atol=0.005)
+
+    def test_continuous_individual_loud_rejects_nonfinite_initial_posterior(self, cidataset):
+        model = continuous.Power(
+            cidataset,
+            {
+                "priors": PriorClass.bayesian_loud,
+                "disttype": DistType.normal,
+                "n_chains": 1,
+                "samples": 1000,
+                "burnin": 100,
+                "seed": 421,
+            },
+        )
+        model.settings.priors.update("m0", scale=0)
+
+        with pytest.raises(
+            RuntimeError, match="Non-finite posterior in initial LOUD slice sampler"
+        ):
+            model.execute()
+
     def test_loud_mcmc_settings_are_staged_for_continuous_ma(self, cdataset3):
         session = pybmds.Session(dataset=cdataset3)
         session.add_model(
