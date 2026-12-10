@@ -1133,7 +1133,7 @@ void createDichoLoudAnalysisStructs(
   int numDataRows = D.size();
   int nmodels = models.size();
 
-  struct python_dichotomous_analysis anal;
+  struct python_dichotomous_analysis anal{};
   anal.BMR = BMR;
   anal.alpha = alpha;
   anal.Y = Y;
