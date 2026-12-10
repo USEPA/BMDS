@@ -1305,9 +1305,10 @@ void scale_dichoParms(int model, Eigen::VectorXd &parms) {
 }
 
 void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results *bmdsRes) {
-  double *adj = new double[res->nparms];  // adjustments for transformed parameters
-  int diagInd = 0;                        // 1d index of 2d diagonal location
-  double tmp = 0;                         // used for tmp calculations
+  std::vector<double> temp_adj(res->nparms);
+  double *adj = temp_adj.data();  // adjustments for transformed parameters
+  int diagInd = 0;                // 1d index of 2d diagonal location
+  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1358,8 +1359,6 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
       bmdsRes->upperConf[i] = res->parms[i] + bmdsRes->stdErr[i] * BMDS_QNORM;
     }
   }
-
-  delete[] adj;
 }
 
 void BMDS_ENTRY_API __stdcall runBMDSContAnalysis(
@@ -1512,9 +1511,10 @@ void rescale_contParms(int model, int nparms, double *parms) {
 }
 
 void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *bmdsRes) {
-  double *adj = new double[res->nparms];  // adjustments for transformed parameters
-  int diagInd = 0;                        // 1d index of 2d diagonal location
-  double tmp = 0;                         // used for tmp calculations
+  std::vector<double> temp_adj(res->nparms);
+  double *adj = temp_adj.data();  // adjustments for transformed parameters
+  int diagInd = 0;                // 1d index of 2d diagonal location
+  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1751,19 +1751,28 @@ void calcTestsOfInterest(struct continuous_AOD *aod) {
 void determineAdvDir(struct continuous_analysis *CA) {
   int n_rows;
 
-  struct continuous_analysis CAnew;
-  // allocate memory for individual size.  Will not use entire array for summary data.
-  double *tmpD = (double *)malloc(CA->n * sizeof(double));
-  double *tmpY = (double *)malloc(CA->n * sizeof(double));
-  double *tmpN = (double *)malloc(CA->n * sizeof(double));
-  double *tmpSD = (double *)malloc(CA->n * sizeof(double));
+  if (n_rows <= 0) {
+    CA->isIncreasing = false;
+    return;
+  }  // handle edge case
 
-  CAnew.doses = tmpD;
-  CAnew.Y = tmpY;
-  CAnew.n_group = tmpN;
-  CAnew.sd = tmpSD;
+  struct continuous_analysis CAnew{};
+
+  std::vector<double> tmpD, tmpY, tmpN, tmpSD;
 
   if (!CA->suff_stat) {
+    // only allocate if actually needed
+    tmpD.resize(CA->n);
+    tmpY.resize(CA->n);
+    tmpN.resize(CA->n);
+    tmpSD.resize(CA->n);
+
+    CAnew.doses = tmpD.data();
+    CAnew.Y = tmpY.data();
+    CAnew.n_group = tmpN.data();
+    CAnew.sd = tmpSD.data();
+    CAnew.disttype = CA->disttype;
+
     bmdsConvertSStat(CA, &CAnew, true);
     n_rows = CAnew.n;
   } else {
@@ -1772,41 +1781,23 @@ void determineAdvDir(struct continuous_analysis *CA) {
   }
 
   Eigen::MatrixXd X(n_rows, 2);
-  Eigen::MatrixXd W(n_rows, n_rows);
+  Eigen::VectorXd W_diag(n_rows);  // just store the diagonal
   Eigen::VectorXd Y(n_rows);
-  Eigen::VectorXd beta(2);
 
-  if (!CA->suff_stat) {
-    for (int i = 0; i < n_rows; i++) {
-      X(i, 0) = 1;
-      X(i, 1) = CAnew.doses[i];
+  const auto &src = (!CA->suff_stat) ? CAnew : *CA;
 
-      W(i, i) = CAnew.n_group[i];
-      Y(i) = CAnew.Y[i];
-    }
-
-  } else {
-    for (int i = 0; i < n_rows; i++) {
-      X(i, 0) = 1;
-      X(i, 1) = CA->doses[i];
-
-      W(i, i) = CA->n_group[i];
-      Y(i) = CA->Y[i];
-    }
+  for (int i = 0; i < n_rows; i++) {
+    X(i, 0) = 1.0;
+    X(i, 1) = src.doses[i];
+    W_diag(i) = src.n_group[i];
+    Y(i) = src.Y[i];
   }
 
-  beta = (X.transpose() * W * X).colPivHouseholderQr().solve(X.transpose() * W * Y);
+  Eigen::VectorXd beta = (X.transpose() * W_diag.asDiagonal() * X)
+                             .colPivHouseholderQr()
+                             .solve(X.transpose() * W_diag.asDiagonal() * Y);
 
-  if (beta(1) > 0) {
-    CA->isIncreasing = true;
-  } else {
-    CA->isIncreasing = false;
-  }
-
-  free(tmpD);
-  free(tmpY);
-  free(tmpN);
-  free(tmpSD);
+  CA->isIncreasing = (beta(1) > 0);
 }
 
 void bmdsConvertSStat(
@@ -2214,18 +2205,72 @@ void cleanDouble(double *val) {
 
 string BMDS_ENTRY_API __stdcall version() { return BMDS_VERSION; }
 
+// conversion methods to and from python
+
 void convertToPythonDichoRes(
     struct dichotomous_model_result *res, struct python_dichotomous_model_result *pyRes
 ) {
+  if (res == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertToPythonDichoRes");
+  }
+
+  if (res->nparms < 0 || res->dist_numE < 0) {
+    throw std::out_of_range("Array element count cannot be negative");
+  }
+
+  const std::size_t nparms = static_cast<std::size_t>(res->nparms);
+  const std::size_t dist_numE = static_cast<std::size_t>(res->dist_numE);
+
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
+    throw std::overflow_error("Covariance matrix size overflow");
+  }
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("bmd_dist array size overflow");
+  }
+
+  const std::size_t cov_size = nparms * nparms;
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  if (nparms > 0 && (res->parms == nullptr || res->cov == nullptr)) {
+    throw std::invalid_argument("Null array pointer with non-zero nparms");
+  }
+  if (bmd_dist_size > 0 && res->bmd_dist == nullptr) {
+    throw std::invalid_argument("Null bmd_dist pointer with non-zero dist_numE");
+  }
+
+  // Verify destination pyRes vectors were pre-sized to match the expected bounds
+  if (pyRes->parms.size() != nparms) {
+    throw std::length_error("pyRes->parms size does not match res->nparms");
+  }
+  if (pyRes->cov.size() != cov_size) {
+    throw std::length_error("pyRes->cov size does not match res->nparms^2");
+  }
+  if (pyRes->bmd_dist.size() != bmd_dist_size) {
+    throw std::length_error("pyRes->bmd_dist size does not match res->dist_numE * 2");
+  }
+
   pyRes->model = res->model;
   pyRes->nparms = res->nparms;
-  pyRes->parms.assign(res->parms, res->parms + res->nparms);
-  pyRes->cov.assign(res->cov, res->cov + res->nparms * res->nparms);
+
+  if (nparms > 0) {
+    pyRes->parms.assign(res->parms, res->parms + res->nparms);
+    pyRes->cov.assign(res->cov, res->cov + res->nparms * res->nparms);
+  } else {
+    pyRes->parms.clear();
+    pyRes->cov.clear();
+  }
+
   pyRes->max = res->max;
   pyRes->dist_numE = res->dist_numE;
   pyRes->model_df = res->model_df;
   pyRes->total_df = res->total_df;
-  pyRes->bmd_dist.assign(res->bmd_dist, res->bmd_dist + res->dist_numE * 2);
+
+  if (bmd_dist_size > 0) {
+    pyRes->bmd_dist.assign(res->bmd_dist, res->bmd_dist + res->dist_numE * 2);
+  } else {
+    pyRes->bmd_dist.clear();
+  }
+
   pyRes->bmd = res->bmd;
   pyRes->gof_p_value = res->gof_p_value;
   pyRes->gof_chi_sqr_statistic = res->gof_chi_sqr_statistic;
@@ -2234,6 +2279,41 @@ void convertToPythonDichoRes(
 void convertFromPythonDichoAnalysis(
     struct dichotomous_analysis *anal, struct python_dichotomous_analysis *pyAnal
 ) {
+  if (anal == nullptr || pyAnal == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertFromPythonDichoAnalysis");
+  }
+
+  // Validate non-negative counts
+  if (pyAnal->n < 0 || pyAnal->parms < 0 || pyAnal->prior_cols < 0) {
+    throw std::out_of_range("Array element count cannot be negative");
+  }
+
+  const std::size_t n = static_cast<std::size_t>(pyAnal->n);
+  const std::size_t parms = static_cast<std::size_t>(pyAnal->parms);
+  const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
+
+  // Check for integer overflow before computing prior array size
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
+    throw std::overflow_error("Prior matrix size overflow");
+  }
+  const std::size_t prior_size = parms * prior_cols;
+
+  // Validate source vector sizes match expected counts
+  if (pyAnal->Y.size() != n || pyAnal->doses.size() != n || pyAnal->n_group.size() != n) {
+    throw std::length_error("pyAnal Y, doses, or n_group size does not match pyAnal->n");
+  }
+  if (pyAnal->prior.size() != prior_size) {
+    throw std::length_error("pyAnal->prior size does not match pyAnal->parms * pyAnal->prior_cols");
+  }
+
+  // Validate destination raw pointers before writing
+  if (n > 0 && (anal->Y == nullptr || anal->doses == nullptr || anal->n_group == nullptr)) {
+    throw std::invalid_argument("Null destination array pointer with non-zero pyAnal->n");
+  }
+  if (prior_size > 0 && anal->prior == nullptr) {
+    throw std::invalid_argument("Null destination prior pointer with non-zero prior size");
+  }
+
   anal->model = pyAnal->model;
   anal->n = pyAnal->n;
   anal->BMD_type = pyAnal->BMD_type;
@@ -2245,24 +2325,62 @@ void convertFromPythonDichoAnalysis(
   anal->parms = pyAnal->parms;
   anal->prior_cols = pyAnal->prior_cols;
 
-  if (pyAnal->n == pyAnal->doses.size() && pyAnal->doses.size() == pyAnal->Y.size() &&
-      pyAnal->doses.size() == pyAnal->n_group.size()) {
-    for (int i = 0; i < pyAnal->n; i++) {
-      anal->Y[i] = pyAnal->Y[i];
-      anal->doses[i] = pyAnal->doses[i];
-      anal->n_group[i] = pyAnal->n_group[i];
-    }
+  if (n > 0) {
+    std::copy(pyAnal->Y.begin(), pyAnal->Y.end(), anal->Y);
+    std::copy(pyAnal->doses.begin(), pyAnal->doses.end(), anal->doses);
+    std::copy(pyAnal->n_group.begin(), pyAnal->n_group.end(), anal->n_group);
   }
-  if (pyAnal->prior.size() > 0) {
-    for (int i = 0; i < pyAnal->prior.size(); i++) {
-      anal->prior[i] = pyAnal->prior[i];
-    }
+
+  if (prior_size > 0) {
+    std::copy(pyAnal->prior.begin(), pyAnal->prior.end(), anal->prior);
   }
 }
 
 void convertFromPythonDichoRes(
     struct dichotomous_model_result *res, struct python_dichotomous_model_result *pyRes
 ) {
+  if (res == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertFromPythonDichoRes");
+  }
+
+  // Validate non-negative counts
+  if (pyRes->nparms < 0 || pyRes->dist_numE < 0) {
+    throw std::out_of_range("Array element count cannot be negative");
+  }
+
+  const std::size_t nparms = static_cast<std::size_t>(pyRes->nparms);
+  const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
+
+  // Check for integer overflow before computing array sizes
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
+    throw std::overflow_error("Covariance matrix size overflow");
+  }
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("bmd_dist array size overflow");
+  }
+
+  const std::size_t cov_size = nparms * nparms;
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  // Validate source vector sizes match expected counts (prevents buffer overflow on res->*)
+  if (pyRes->parms.size() != nparms) {
+    throw std::length_error("pyRes->parms size does not match pyRes->nparms");
+  }
+  if (pyRes->cov.size() != cov_size) {
+    throw std::length_error("pyRes->cov size does not match pyRes->nparms^2");
+  }
+  if (pyRes->bmd_dist.size() != bmd_dist_size) {
+    throw std::length_error("pyRes->bmd_dist size does not match pyRes->dist_numE * 2");
+  }
+
+  // Validate destination raw pointers before writing
+  if (nparms > 0 && (res->parms == nullptr || res->cov == nullptr)) {
+    throw std::invalid_argument("Null destination array pointer with non-zero pyRes->nparms");
+  }
+  if (bmd_dist_size > 0 && res->bmd_dist == nullptr) {
+    throw std::invalid_argument("Null destination bmd_dist pointer with non-zero pyRes->dist_numE");
+  }
+
   res->model = pyRes->model;
   res->nparms = pyRes->nparms;
   res->max = pyRes->max;
@@ -2273,53 +2391,188 @@ void convertFromPythonDichoRes(
   res->gof_p_value = pyRes->gof_p_value;
   res->gof_chi_sqr_statistic = pyRes->gof_chi_sqr_statistic;
   // arrays & vectors
-  if (pyRes->parms.size() > 0) {
-    for (int i = 0; i < pyRes->parms.size(); i++) {
-      res->parms[i] = pyRes->parms[i];
-    }
+  if (nparms > 0) {
+    std::copy(pyRes->parms.begin(), pyRes->parms.end(), res->parms);
+    std::copy(pyRes->cov.begin(), pyRes->cov.end(), res->cov);
   }
-  if (pyRes->cov.size() > 0) {
-    for (int i = 0; i < pyRes->cov.size(); i++) {
-      res->cov[i] = pyRes->cov[i];
-    }
-  }
-  if (pyRes->bmd_dist.size() > 0) {
-    for (int i = 0; i < pyRes->bmd_dist.size(); i++) {
-      res->bmd_dist[i] = pyRes->bmd_dist[i];
-    }
+
+  if (bmd_dist_size > 0) {
+    std::copy(pyRes->bmd_dist.begin(), pyRes->bmd_dist.end(), res->bmd_dist);
   }
 }
 
 void convertFromPythonDichoMAAnalysis(
     struct dichotomousMA_analysis *MA, struct python_dichotomousMA_analysis *pyMA
 ) {
-  MA->nmodels = pyMA->nmodels;
-  for (int i = 0; i < pyMA->nmodels; i++) {
-    MA->priors[i] = pyMA->priors[i].data();
+  if (MA == nullptr || pyMA == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertFromPythonDichoMAAnalysis");
   }
-  MA->nparms = pyMA->nparms.data();
-  MA->actual_parms = pyMA->actual_parms.data();
-  MA->prior_cols = pyMA->prior_cols.data();
-  MA->models = pyMA->models.data();
-  MA->modelPriors = pyMA->modelPriors.data();
+
+  // Validate non-negative model count
+  if (pyMA->nmodels < 0) {
+    throw std::out_of_range("pyMA->nmodels cannot be negative");
+  }
+
+  const std::size_t nmodels = static_cast<std::size_t>(pyMA->nmodels);
+
+  // Validate all per-model vector sizes match nmodels
+  if (pyMA->priors.size() != nmodels) {
+    throw std::length_error("pyMA->priors size does not match pyMA->nmodels");
+  }
+  if (pyMA->nparms.size() != nmodels) {
+    throw std::length_error("pyMA->nparms size does not match pyMA->nmodels");
+  }
+  if (pyMA->actual_parms.size() != nmodels) {
+    throw std::length_error("pyMA->actual_parms size does not match pyMA->nmodels");
+  }
+  if (pyMA->prior_cols.size() != nmodels) {
+    throw std::length_error("pyMA->prior_cols size does not match pyMA->nmodels");
+  }
+  if (pyMA->models.size() != nmodels) {
+    throw std::length_error("pyMA->models size does not match pyMA->nmodels");
+  }
+  if (pyMA->modelPriors.size() != nmodels) {
+    throw std::length_error("pyMA->modelPriors size does not match pyMA->nmodels");
+  }
+
+  // Validate destination pointer array and inner prior matrix dimensions
+  if (nmodels > 0 && MA->priors == nullptr) {
+    throw std::invalid_argument("Null MA->priors pointer with non-zero pyMA->nmodels");
+  }
+
+  for (std::size_t i = 0; i < nmodels; ++i) {
+    if (pyMA->nparms[i] < 0 || pyMA->prior_cols[i] < 0) {
+      throw std::out_of_range("pyMA->nparms or pyMA->prior_cols element cannot be negative");
+    }
+
+    const std::size_t nparms = static_cast<std::size_t>(pyMA->nparms[i]);
+    const std::size_t prior_cols = static_cast<std::size_t>(pyMA->prior_cols[i]);
+
+    if (nparms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / nparms) {
+      throw std::overflow_error("Model prior matrix size overflow");
+    }
+
+    if (pyMA->priors[i].size() != nparms * prior_cols) {
+      throw std::length_error("pyMA->priors[i] size does not match nparms[i] * prior_cols[i]");
+    }
+  }
+
+  MA->nmodels = pyMA->nmodels;
+  for (std::size_t i = 0; i < nmodels; ++i) {
+    MA->priors[i] = pyMA->priors[i].empty() ? nullptr : pyMA->priors[i].data();
+  }
+  MA->nparms = pyMA->nparms.empty() ? nullptr : pyMA->nparms.data();
+  MA->actual_parms = pyMA->actual_parms.empty() ? nullptr : pyMA->actual_parms.data();
+  MA->prior_cols = pyMA->prior_cols.empty() ? nullptr : pyMA->prior_cols.data();
+  MA->models = pyMA->models.empty() ? nullptr : pyMA->models.data();
+  MA->modelPriors = pyMA->modelPriors.empty() ? nullptr : pyMA->modelPriors.data();
 }
 
 void convertFromPythonDichoMARes(
     struct dichotomousMA_result *res, struct python_dichotomousMA_result *pyRes
 ) {
+  if (res == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertFromPythonDichoMARes");
+  }
+
+  // Validate non-negative counts
+  if (pyRes->nmodels < 0 || pyRes->dist_numE < 0) {
+    throw std::out_of_range("pyRes->nmodels or pyRes->dist_numE cannot be negative");
+  }
+
+  const std::size_t nmodels = static_cast<std::size_t>(pyRes->nmodels);
+  const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
+
+  // Check for integer overflow before computing bmd_dist size
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("bmd_dist array size overflow");
+  }
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  // Validate vector sizes match expected counts
+  if (pyRes->models.size() != nmodels) {
+    throw std::length_error("pyRes->models size does not match pyRes->nmodels");
+  }
+  if (pyRes->post_probs.size() != nmodels) {
+    throw std::length_error("pyRes->post_probs size does not match pyRes->nmodels");
+  }
+  if (pyRes->bmd_dist.size() != bmd_dist_size) {
+    throw std::length_error("pyRes->bmd_dist size does not match pyRes->dist_numE * 2");
+  }
+
+  // Validate destination pointer array before dereferencing res->models[i]
+  if (nmodels > 0 && res->models == nullptr) {
+    throw std::invalid_argument("Null res->models pointer with non-zero pyRes->nmodels");
+  }
+
   res->nmodels = pyRes->nmodels;
-  for (int i = 0; i < pyRes->nmodels; i++) {
+  for (std::size_t i = 0; i < nmodels; ++i) {
+    if (res->models[i] == nullptr) {
+      throw std::invalid_argument("Null res->models[i] element pointer");
+    }
     convertFromPythonDichoRes(res->models[i], &pyRes->models[i]);
   }
+
   res->dist_numE = pyRes->dist_numE;
-  res->post_probs = pyRes->post_probs.data();
-  res->bmd_dist = pyRes->bmd_dist.data();
+  res->post_probs = pyRes->post_probs.empty() ? nullptr : pyRes->post_probs.data();
+  res->bmd_dist = pyRes->bmd_dist.empty() ? nullptr : pyRes->bmd_dist.data();
 }
 
 void convertFromPythonContAnalysis(
     struct continuous_analysis *anal, struct python_continuous_analysis *pyAnal
 ) {
-  // std::cout<<"inside convertFromPythonContAnalysis"<<std::endl;
+  if (anal == nullptr || pyAnal == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertFromPythonContAnalysis");
+  }
+
+  // Validate non-negative counts
+  if (pyAnal->n < 0 || pyAnal->parms < 0 || pyAnal->prior_cols < 0) {
+    throw std::out_of_range("Array element count cannot be negative");
+  }
+
+  const std::size_t n = static_cast<std::size_t>(pyAnal->n);
+  const std::size_t parms = static_cast<std::size_t>(pyAnal->parms);
+  const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
+
+  // Check for integer overflow before computing prior array size
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
+    throw std::overflow_error("Prior matrix size overflow");
+  }
+  const std::size_t prior_size = parms * prior_cols;
+
+  // Validate source vector sizes match expected counts
+  if (pyAnal->Y.size() != n || pyAnal->doses.size() != n) {
+    throw std::length_error("pyAnal->Y or pyAnal->doses size does not match pyAnal->n");
+  }
+
+  if (pyAnal->suff_stat) {
+    if (pyAnal->n_group.size() != n || pyAnal->sd.size() != n) {
+      throw std::length_error(
+          "pyAnal->n_group or pyAnal->sd size does not match pyAnal->n when suff_stat is true"
+      );
+    }
+  }
+
+  if (pyAnal->prior.size() != prior_size) {
+    throw std::length_error("pyAnal->prior size does not match pyAnal->parms * pyAnal->prior_cols");
+  }
+
+  // Validate destination raw pointers before writing
+  if (n > 0) {
+    if (anal->Y == nullptr || anal->doses == nullptr) {
+      throw std::invalid_argument("Null destination Y or doses pointer with non-zero pyAnal->n");
+    }
+    if (pyAnal->suff_stat && (anal->n_group == nullptr || anal->sd == nullptr)) {
+      throw std::invalid_argument(
+          "Null destination n_group or sd pointer when suff_stat is true and pyAnal->n > 0"
+      );
+    }
+  }
+
+  if (prior_size > 0 && anal->prior == nullptr) {
+    throw std::invalid_argument("Null destination prior pointer with non-zero prior size");
+  }
+
   anal->model = pyAnal->model;
   anal->n = pyAnal->n;
   anal->BMD_type = pyAnal->BMD_type;
@@ -2336,44 +2589,66 @@ void convertFromPythonContAnalysis(
   anal->transform_dose = pyAnal->transform_dose;
   anal->suff_stat = pyAnal->suff_stat;
 
-  // std::cout<<"before validation"<<std::endl;
-  bool validated = false;
-  if (pyAnal->suff_stat) {
-    validated = pyAnal->n == pyAnal->doses.size() && pyAnal->doses.size() == pyAnal->Y.size() &&
-                pyAnal->doses.size() == pyAnal->n_group.size();
-  } else {
-    validated = pyAnal->n == pyAnal->doses.size() && pyAnal->doses.size() == pyAnal->Y.size();
+  if (n > 0) {
+    std::copy(pyAnal->Y.begin(), pyAnal->Y.end(), anal->Y);
+    std::copy(pyAnal->doses.begin(), pyAnal->doses.end(), anal->doses);
+
+    if (pyAnal->suff_stat) {
+      std::copy(pyAnal->n_group.begin(), pyAnal->n_group.end(), anal->n_group);
+      std::copy(pyAnal->sd.begin(), pyAnal->sd.end(), anal->sd);
+    }
   }
 
-  // std::cout<<"b4 dose & Y"<<std::endl;
-  if (validated) {
-    for (int i = 0; i < pyAnal->n; i++) {
-      anal->Y[i] = pyAnal->Y[i];
-      anal->doses[i] = pyAnal->doses[i];
-    }
-  }
-  // std::cout<<"b4 suff_stat"<<std::endl;
-  if (validated && pyAnal->suff_stat) {
-    for (int i = 0; i < pyAnal->n; i++) {
-      // std::cout<<"i:"<<i<<std::endl;
-      // std::cout<<"pyAnal-n_group:"<<pyAnal->n_group[i]<<std::endl;
-      anal->n_group[i] = pyAnal->n_group[i];
-      // std::cout<<"after n_group"<<std::endl;
-      anal->sd[i] = pyAnal->sd[i];
-      // std::cout<<"after sd"<<std::endl;
-    }
-  }
-  // std::cout<<"b4 prior"<<std::endl;
-  if (pyAnal->prior.size() > 0) {
-    for (int i = 0; i < pyAnal->prior.size(); i++) {
-      anal->prior[i] = pyAnal->prior[i];
-    }
+  if (prior_size > 0) {
+    std::copy(pyAnal->prior.begin(), pyAnal->prior.end(), anal->prior);
   }
 }
 
 void convertFromPythonContRes(
     struct continuous_model_result *res, struct python_continuous_model_result *pyRes
 ) {
+  if (res == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertFromPythonContRes");
+  }
+
+  // Validate non-negative counts
+  if (pyRes->nparms < 0 || pyRes->dist_numE < 0) {
+    throw std::out_of_range("Array element count cannot be negative");
+  }
+
+  const std::size_t nparms = static_cast<std::size_t>(pyRes->nparms);
+  const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
+
+  // Check for integer overflow before computing array sizes
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
+    throw std::overflow_error("Covariance matrix size overflow");
+  }
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("bmd_dist array size overflow");
+  }
+
+  const std::size_t cov_size = nparms * nparms;
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  // Validate source vector sizes match expected counts (prevents buffer overflow on res->*)
+  if (pyRes->parms.size() != nparms) {
+    throw std::length_error("pyRes->parms size does not match pyRes->nparms");
+  }
+  if (pyRes->cov.size() != cov_size) {
+    throw std::length_error("pyRes->cov size does not match pyRes->nparms^2");
+  }
+  if (pyRes->bmd_dist.size() != bmd_dist_size) {
+    throw std::length_error("pyRes->bmd_dist size does not match pyRes->dist_numE * 2");
+  }
+
+  // Validate destination raw pointers before writing
+  if (nparms > 0 && (res->parms == nullptr || res->cov == nullptr)) {
+    throw std::invalid_argument("Null destination array pointer with non-zero pyRes->nparms");
+  }
+  if (bmd_dist_size > 0 && res->bmd_dist == nullptr) {
+    throw std::invalid_argument("Null destination bmd_dist pointer with non-zero pyRes->dist_numE");
+  }
+
   res->model = pyRes->model;
   res->dist = pyRes->dist;
   res->nparms = pyRes->nparms;
@@ -2383,59 +2658,156 @@ void convertFromPythonContRes(
   res->total_df = pyRes->total_df;
   res->bmd = pyRes->bmd;
   // arrays & vectors
-  if (pyRes->parms.size() > 0) {
-    for (int i = 0; i < pyRes->parms.size(); i++) {
-      res->parms[i] = pyRes->parms[i];
-    }
+  if (nparms > 0) {
+    std::copy(pyRes->parms.begin(), pyRes->parms.end(), res->parms);
+    std::copy(pyRes->cov.begin(), pyRes->cov.end(), res->cov);
   }
-  if (pyRes->cov.size() > 0) {
-    for (int i = 0; i < pyRes->cov.size(); i++) {
-      res->cov[i] = pyRes->cov[i];
-    }
-  }
-  if (pyRes->bmd_dist.size() > 0) {
-    for (int i = 0; i < pyRes->bmd_dist.size(); i++) {
-      res->bmd_dist[i] = pyRes->bmd_dist[i];
-    }
+
+  if (bmd_dist_size > 0) {
+    std::copy(pyRes->bmd_dist.begin(), pyRes->bmd_dist.end(), res->bmd_dist);
   }
 }
 
 void convertToPythonContRes(
     struct continuous_model_result *res, struct python_continuous_model_result *pyRes
 ) {
+  if (res == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to convertToPythonContRes");
+  }
+
+  // Validate non-negative counts
+  if (res->nparms < 0 || res->dist_numE < 0) {
+    throw std::out_of_range("Array element count cannot be negative");
+  }
+
+  const std::size_t nparms = static_cast<std::size_t>(res->nparms);
+  const std::size_t dist_numE = static_cast<std::size_t>(res->dist_numE);
+
+  // Check for integer overflow before computing array lengths
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
+    throw std::overflow_error("Covariance matrix size overflow");
+  }
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("bmd_dist array size overflow");
+  }
+
+  const std::size_t cov_size = nparms * nparms;
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  // Validate source pointers before pointer arithmetic
+  if (nparms > 0 && (res->parms == nullptr || res->cov == nullptr)) {
+    throw std::invalid_argument("Null array pointer with non-zero nparms");
+  }
+  if (bmd_dist_size > 0 && res->bmd_dist == nullptr) {
+    throw std::invalid_argument("Null bmd_dist pointer with non-zero dist_numE");
+  }
+
+  // Verify destination pyRes vectors were pre-sized to match the expected bounds
+  if (pyRes->parms.size() != nparms) {
+    throw std::length_error("pyRes->parms size does not match res->nparms");
+  }
+  if (pyRes->cov.size() != cov_size) {
+    throw std::length_error("pyRes->cov size does not match res->nparms^2");
+  }
+  if (pyRes->bmd_dist.size() != bmd_dist_size) {
+    throw std::length_error("pyRes->bmd_dist size does not match res->dist_numE * 2");
+  }
+
   pyRes->model = res->model;
   pyRes->dist = res->dist;
   pyRes->nparms = res->nparms;
-  pyRes->parms.assign(res->parms, res->parms + res->nparms);
-  pyRes->cov.assign(res->cov, res->cov + res->nparms * res->nparms);
+  if (nparms > 0) {
+    pyRes->parms.assign(res->parms, res->parms + nparms);
+    pyRes->cov.assign(res->cov, res->cov + cov_size);
+  } else {
+    pyRes->parms.clear();
+    pyRes->cov.clear();
+  }
   pyRes->max = res->max;
   pyRes->dist_numE = res->dist_numE;
   pyRes->model_df = res->model_df;
   pyRes->total_df = res->total_df;
-  pyRes->bmd_dist.assign(res->bmd_dist, res->bmd_dist + res->dist_numE * 2);
+  if (bmd_dist_size > 0) {
+    pyRes->bmd_dist.assign(res->bmd_dist, res->bmd_dist + bmd_dist_size);
+  } else {
+    pyRes->bmd_dist.clear();
+  }
   pyRes->bmd = res->bmd;
 }
 
 void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
     struct python_dichotomous_analysis *pyAnal, struct python_dichotomous_model_result *pyRes
 ) {
-  // 1st convert from python struct
-  dichotomous_analysis anal;
-  anal.Y = new double[pyAnal->n];
-  anal.doses = new double[pyAnal->n];
-  anal.n_group = new double[pyAnal->n];
-  anal.prior = new double[pyAnal->parms * pyAnal->prior_cols];
+  if (pyAnal == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to pythonBMDSDicho");
+  }
+
+  // Validate counts before computing sizes or allocating buffers
+  if (pyAnal->n < 0 || pyAnal->parms < 0 || pyAnal->prior_cols < 0) {
+    throw std::out_of_range("pyAnal array counts cannot be negative");
+  }
+  if (pyRes->nparms < 0 || pyRes->dist_numE < 0) {
+    throw std::out_of_range("pyRes array counts cannot be negative");
+  }
+
+  const std::size_t n = static_cast<std::size_t>(pyAnal->n);
+  const std::size_t parms = static_cast<std::size_t>(pyAnal->parms);
+  const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
+  const std::size_t nparms = static_cast<std::size_t>(pyRes->nparms);
+  const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
+
+  // Check for integer overflow before computing buffer sizes
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
+    throw std::overflow_error("pyAnal prior matrix size overflow");
+  }
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
+    throw std::overflow_error("pyRes covariance matrix size overflow");
+  }
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("pyRes bmd_dist size overflow");
+  }
+
+  const std::size_t prior_size = parms * prior_cols;
+  const std::size_t cov_size = nparms * nparms;
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  // Allocate buffers for dichotomous_analysis
+  std::vector<double> anal_Y_storage(n);
+  std::vector<double> anal_doses_storage(n);
+  std::vector<double> anal_n_group_storage(n);
+  std::vector<double> anal_prior_storage(prior_size);
+
+  dichotomous_analysis anal{};
+  anal.Y = anal_Y_storage.empty() ? nullptr : anal_Y_storage.data();
+  anal.doses = anal_doses_storage.empty() ? nullptr : anal_doses_storage.data();
+  anal.n_group = anal_n_group_storage.empty() ? nullptr : anal_n_group_storage.data();
+  anal.prior = anal_prior_storage.empty() ? nullptr : anal_prior_storage.data();
+
   convertFromPythonDichoAnalysis(&anal, pyAnal);
 
-  dichotomous_model_result res;
-  res.parms = new double[pyRes->nparms];
-  res.cov = new double[pyRes->nparms * pyRes->nparms];
-  res.bmd_dist = new double[pyRes->dist_numE * 2];
+  // Allocate buffers for dichotomous_model_result
+  std::vector<double> res_parms_storage(nparms);
+  std::vector<double> res_cov_storage(cov_size);
+  std::vector<double> res_bmd_dist_storage(bmd_dist_size);
+
+  dichotomous_model_result res{};
+  res.parms = res_parms_storage.empty() ? nullptr : res_parms_storage.data();
+  res.cov = res_cov_storage.empty() ? nullptr : res_cov_storage.data();
+  res.bmd_dist = res_bmd_dist_storage.empty() ? nullptr : res_bmd_dist_storage.data();
+
   convertFromPythonDichoRes(&res, pyRes);
 
   runBMDSDichoAnalysis(
       &anal, &res, &pyRes->gof, &pyRes->bmdsRes, &pyRes->aod, &pyAnal->countAllParmsOnBoundary
   );
+
+  // Validate output counts don't exceed allocated buffer sizes before copying back
+  if (res.nparms < 0 || static_cast<std::size_t>(res.nparms) != nparms) {
+    throw std::length_error("res.nparms changed unexpectedly during runBMDSDichoAnalysis");
+  }
+  if (res.dist_numE < 0 || static_cast<std::size_t>(res.dist_numE) != dist_numE) {
+    throw std::length_error("res.dist_numE changed unexpectedly during runBMDSDichoAnalysis");
+  }
 
   convertToPythonDichoRes(&res, pyRes);
 }
@@ -2443,95 +2815,215 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
 void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
-  // convert python_dichtomousMA_analysis to dichotomousMA_analysis
-  dichotomousMA_analysis MA;
-  MA.priors = new double *[pyMA->nmodels];
-  MA.nparms = new int[pyMA->nmodels];
-  MA.actual_parms = new int[pyMA->nmodels];
-  MA.prior_cols = new int[pyMA->nmodels];
-  MA.models = new int[pyMA->nmodels];
-  MA.modelPriors = new double[pyMA->nmodels];
+  if (pyMA == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to pythonBMDSDichoMA");
+  }
+
+  // Validate counts before allocating any buffers
+  if (pyMA->nmodels < 0 || pyRes->nmodels < 0 || pyRes->dist_numE < 0) {
+    throw std::out_of_range("nmodels or dist_numE cannot be negative");
+  }
+  if (pyMA->pyDA.n < 0 || pyMA->pyDA.parms < 0 || pyMA->pyDA.prior_cols < 0) {
+    throw std::out_of_range("pyDA array counts cannot be negative");
+  }
+
+  const std::size_t ma_nmodels = static_cast<std::size_t>(pyMA->nmodels);
+  const std::size_t res_nmodels = static_cast<std::size_t>(pyRes->nmodels);
+  const std::size_t res_dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
+  const std::size_t da_n = static_cast<std::size_t>(pyMA->pyDA.n);
+  const std::size_t da_parms = static_cast<std::size_t>(pyMA->pyDA.parms);
+  const std::size_t da_prior_cols = static_cast<std::size_t>(pyMA->pyDA.prior_cols);
+
+  // Overflow checks before computing buffer sizes
+  if (da_parms > 0 && da_prior_cols > (std::numeric_limits<std::size_t>::max)() / da_parms) {
+    throw std::overflow_error("pyDA prior matrix size overflow");
+  }
+  if (res_dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("pyRes dist_numE size overflow");
+  }
+
+  const std::size_t da_prior_size = da_parms * da_prior_cols;
+  const std::size_t res_bmd_dist_size = res_dist_numE * 2;
+
+  if (pyRes->models.size() != res_nmodels) {
+    throw std::length_error("pyRes->models size does not match pyRes->nmodels");
+  }
+
+  // Allocate buffers for dichotomousMA_analysis
+  std::vector<double *> ma_priors_storage(ma_nmodels, nullptr);
+  dichotomousMA_analysis MA{};
+  MA.priors = ma_priors_storage.empty() ? nullptr : ma_priors_storage.data();
   convertFromPythonDichoMAAnalysis(&MA, pyMA);
 
   // convert python_dichotomous_analysis to dichotomous_analysis
-  dichotomous_analysis DA;
-  DA.Y = new double[pyMA->pyDA.n];
-  DA.doses = new double[pyMA->pyDA.n];
-  DA.n_group = new double[pyMA->pyDA.n];
-  DA.prior = new double[pyMA->pyDA.parms * pyMA->pyDA.prior_cols];
+  std::vector<double> da_Y_storage(da_n);
+  std::vector<double> da_doses_storage(da_n);
+  std::vector<double> da_n_group_storage(da_n);
+  std::vector<double> da_prior_storage(da_prior_size);
+
+  dichotomous_analysis DA{};
+  DA.Y = da_Y_storage.empty() ? nullptr : da_Y_storage.data();
+  DA.doses = da_doses_storage.empty() ? nullptr : da_doses_storage.data();
+  DA.n_group = da_n_group_storage.empty() ? nullptr : da_n_group_storage.data();
+  DA.prior = da_prior_storage.empty() ? nullptr : da_prior_storage.data();
   convertFromPythonDichoAnalysis(&DA, &pyMA->pyDA);
 
-  //  convertFromPythonDichoMARes(&res, pyRes);
+  // Allocate buffers for dichotomousMA_result
+  std::vector<dichotomous_model_result> res_structs(res_nmodels);
+  std::vector<dichotomous_model_result *> res_ptrs(res_nmodels, nullptr);
+  std::vector<std::vector<double>> res_parms_storage(res_nmodels);
+  std::vector<std::vector<double>> res_cov_storage(res_nmodels);
+  std::vector<std::vector<double>> res_bmd_dist_storage(res_nmodels);
 
-  struct dichotomous_model_result **res = new struct dichotomous_model_result *[pyRes->nmodels];
-  for (int i = 0; i < pyRes->nmodels; i++) {
-    res[i] = (struct dichotomous_model_result *)malloc(sizeof(struct dichotomous_model_result));
-    res[i]->model = pyRes->models[i].model;
-    res[i]->nparms = pyRes->models[i].nparms;
-    res[i]->dist_numE = pyRes->models[i].dist_numE;
-    res[i]->parms = (double *)malloc(sizeof(double) * pyRes->models[i].nparms);
-    res[i]->cov =
-        (double *)malloc(sizeof(double) * pyRes->models[i].nparms * pyRes->models[i].nparms);
-    res[i]->bmd_dist = (double *)malloc(sizeof(double) * pyRes->models[i].dist_numE * 2);
+  for (std::size_t i = 0; i < res_nmodels; ++i) {
+    const auto &pyModel = pyRes->models[i];
+    if (pyModel.nparms < 0 || pyModel.dist_numE < 0) {
+      throw std::out_of_range("pyRes->models[i] nparms or dist_numE cannot be negative");
+    }
+
+    const std::size_t m_nparms = static_cast<std::size_t>(pyModel.nparms);
+    const std::size_t m_dist_numE = static_cast<std::size_t>(pyModel.dist_numE);
+
+    if (m_nparms > 0 && m_nparms > (std::numeric_limits<std::size_t>::max)() / m_nparms) {
+      throw std::overflow_error("pyRes->models[i] covariance size overflow");
+    }
+    if (m_dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+      throw std::overflow_error("pyRes->models[i] bmd_dist size overflow");
+    }
+
+    const std::size_t m_cov_size = m_nparms * m_nparms;
+    const std::size_t m_bmd_dist_size = m_dist_numE * 2;
+
+    res_parms_storage[i].resize(m_nparms);
+    res_cov_storage[i].resize(m_cov_size);
+    res_bmd_dist_storage[i].resize(m_bmd_dist_size);
+
+    res_structs[i].model = pyModel.model;
+    res_structs[i].nparms = pyModel.nparms;
+    res_structs[i].dist_numE = pyModel.dist_numE;
+    res_structs[i].parms = res_parms_storage[i].empty() ? nullptr : res_parms_storage[i].data();
+    res_structs[i].cov = res_cov_storage[i].empty() ? nullptr : res_cov_storage[i].data();
+    res_structs[i].bmd_dist =
+        res_bmd_dist_storage[i].empty() ? nullptr : res_bmd_dist_storage[i].data();
+
+    res_ptrs[i] = &res_structs[i];
   }
 
-  struct dichotomousMA_result maRes;
+  std::vector<double> ma_post_probs_storage(res_nmodels);
+  std::vector<double> ma_bmd_dist_storage(res_bmd_dist_size);
+
+  dichotomousMA_result maRes{};
   maRes.nmodels = pyRes->nmodels;
-  maRes.models = res;
+  maRes.models = res_ptrs.empty() ? nullptr : res_ptrs.data();
   maRes.dist_numE = pyRes->dist_numE;
-  maRes.post_probs = new double[pyRes->nmodels];
-  maRes.bmd_dist = new double[pyRes->dist_numE * 2];
+  maRes.post_probs = ma_post_probs_storage.empty() ? nullptr : ma_post_probs_storage.data();
+  maRes.bmd_dist = ma_bmd_dist_storage.empty() ? nullptr : ma_bmd_dist_storage.data();
 
   runBMDSDichoMA(&MA, &DA, &maRes, &pyRes->bmdsRes);
-  // convert back to python objs
-  // pyDA should not change
-  pyRes->post_probs.resize(pyRes->nmodels);
-  for (int i = 0; i < pyRes->nmodels; i++) {
-    pyRes->post_probs[i] = maRes.post_probs[i];
-    pyRes->models[i].max = maRes.models[i]->max;
-    pyRes->models[i].model_df = maRes.models[i]->model_df;
-    pyRes->models[i].total_df = maRes.models[i]->total_df;
-    pyRes->models[i].bmd = maRes.models[i]->bmd;
-    pyRes->models[i].gof_p_value = maRes.models[i]->gof_p_value;
-    pyRes->models[i].gof_chi_sqr_statistic = maRes.models[i]->gof_chi_sqr_statistic;
-    int nparms = pyRes->models[i].nparms;
 
-    pyRes->models[i].parms.resize(nparms);
-    for (int j = 0; j < nparms; j++) {
-      pyRes->models[i].parms[j] = maRes.models[i]->parms[j];
-    }
-    pyRes->models[i].cov.resize(nparms * nparms);
-    for (int j = 0; j < nparms * nparms; j++) {
-      pyRes->models[i].cov[j] = maRes.models[i]->cov[j];
-    }
-    pyRes->models[i].bmd_dist.resize(pyRes->dist_numE * 2);
-    for (int j = 0; j < pyRes->dist_numE * 2; j++) {
-      pyRes->models[i].bmd_dist[j] = maRes.models[i]->bmd_dist[j];
-    }
+  // Validate output counts before copying results
+  if (maRes.nmodels < 0 || static_cast<std::size_t>(maRes.nmodels) != res_nmodels) {
+    throw std::length_error("maRes.nmodels changed unexpectedly during runBMDSDichoMA");
   }
-  pyRes->bmd_dist.resize(pyRes->dist_numE * 2);
-  for (int i = 0; i < pyRes->dist_numE * 2; i++) {
-    pyRes->bmd_dist[i] = maRes.bmd_dist[i];
+  if (maRes.dist_numE < 0 || static_cast<std::size_t>(maRes.dist_numE) != res_dist_numE) {
+    throw std::length_error("maRes.dist_numE changed unexpectedly during runBMDSDichoMA");
   }
+
+  pyRes->post_probs.assign(ma_post_probs_storage.begin(), ma_post_probs_storage.end());
+
+  for (std::size_t i = 0; i < res_nmodels; ++i) {
+    const dichotomous_model_result &srcModel = res_structs[i];
+    python_dichotomous_model_result &dstModel = pyRes->models[i];
+
+    // Ensure runBMDSDichoMA did not change sizes beyond what was allocated
+    if (srcModel.nparms < 0 ||
+        static_cast<std::size_t>(srcModel.nparms) != res_parms_storage[i].size()) {
+      throw std::length_error("maRes.models[i]->nparms exceeded allocated buffer size");
+    }
+    if (srcModel.dist_numE < 0 ||
+        static_cast<std::size_t>(srcModel.dist_numE) * 2 != res_bmd_dist_storage[i].size()) {
+      throw std::length_error("maRes.models[i]->dist_numE exceeded allocated buffer size");
+    }
+
+    dstModel.max = srcModel.max;
+    dstModel.model_df = srcModel.model_df;
+    dstModel.total_df = srcModel.total_df;
+    dstModel.bmd = srcModel.bmd;
+    dstModel.gof_p_value = srcModel.gof_p_value;
+    dstModel.gof_chi_sqr_statistic = srcModel.gof_chi_sqr_statistic;
+
+    dstModel.parms.assign(res_parms_storage[i].begin(), res_parms_storage[i].end());
+    dstModel.cov.assign(res_cov_storage[i].begin(), res_cov_storage[i].end());
+    dstModel.bmd_dist.assign(res_bmd_dist_storage[i].begin(), res_bmd_dist_storage[i].end());
+  }
+
+  pyRes->bmd_dist.assign(ma_bmd_dist_storage.begin(), ma_bmd_dist_storage.end());
 }
 
 void BMDS_ENTRY_API __stdcall pythonBMDSCont(
     struct python_continuous_analysis *pyAnal, struct python_continuous_model_result *pyRes
 ) {
+  if (pyAnal == nullptr || pyRes == nullptr) {
+    throw std::invalid_argument("Null pointer passed to pythonBMDSCont");
+  }
+
+  // Validate counts before computing sizes or allocating buffers
+  if (pyAnal->n < 0 || pyAnal->parms < 0 || pyAnal->prior_cols < 0) {
+    throw std::out_of_range("pyAnal array counts cannot be negative");
+  }
+  if (pyRes->nparms < 0 || pyRes->dist_numE < 0) {
+    throw std::out_of_range("pyRes array counts cannot be negative");
+  }
+
+  const std::size_t n = static_cast<std::size_t>(pyAnal->n);
+  const std::size_t parms = static_cast<std::size_t>(pyAnal->parms);
+  const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
+  const std::size_t nparms = static_cast<std::size_t>(pyRes->nparms);
+  const std::size_t dist_numE = static_cast<std::size_t>(pyRes->dist_numE);
+
+  // Check for integer overflow before computing buffer sizes
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
+    throw std::overflow_error("pyAnal prior matrix size overflow");
+  }
+  if (nparms > 0 && nparms > (std::numeric_limits<std::size_t>::max)() / nparms) {
+    throw std::overflow_error("pyRes covariance matrix size overflow");
+  }
+  if (dist_numE > (std::numeric_limits<std::size_t>::max)() / 2) {
+    throw std::overflow_error("pyRes bmd_dist size overflow");
+  }
+
+  const std::size_t prior_size = parms * prior_cols;
+  const std::size_t cov_size = nparms * nparms;
+  const std::size_t bmd_dist_size = dist_numE * 2;
+
+  // Allocate buffers for continuous_analysis
+  std::vector<double> anal_Y_storage(n);
+  std::vector<double> anal_doses_storage(n);
+  std::vector<double> anal_sd_storage(pyAnal->suff_stat ? n : 0);
+  std::vector<double> anal_n_group_storage(pyAnal->suff_stat ? n : 0);
+  std::vector<double> anal_prior_storage(prior_size);
+
   // convert pyAnal to anal
-  continuous_analysis anal;
-  anal.Y = new double[pyAnal->n];
-  anal.doses = new double[pyAnal->n];
-  anal.sd = new double[pyAnal->n];
-  anal.n_group = new double[pyAnal->n];
-  anal.prior = new double[pyAnal->parms * pyAnal->prior_cols];
+  continuous_analysis anal{};
+  anal.Y = anal_Y_storage.empty() ? nullptr : anal_Y_storage.data();
+  anal.doses = anal_doses_storage.empty() ? nullptr : anal_doses_storage.data();
+  anal.sd = anal_sd_storage.empty() ? nullptr : anal_sd_storage.data();
+  anal.n_group = anal_n_group_storage.empty() ? nullptr : anal_n_group_storage.data();
+  anal.prior = anal_prior_storage.empty() ? nullptr : anal_prior_storage.data();
+
   convertFromPythonContAnalysis(&anal, pyAnal);
 
   // convert pyRes to res
-  continuous_model_result res;
-  res.parms = new double[pyRes->nparms];
-  res.cov = new double[pyRes->nparms * pyRes->nparms];
-  res.bmd_dist = new double[pyRes->dist_numE * 2];
+  // Allocate buffers for continuous_model_result
+  std::vector<double> res_parms_storage(nparms);
+  std::vector<double> res_cov_storage(cov_size);
+  std::vector<double> res_bmd_dist_storage(bmd_dist_size);
+
+  continuous_model_result res{};
+  res.parms = res_parms_storage.empty() ? nullptr : res_parms_storage.data();
+  res.cov = res_cov_storage.empty() ? nullptr : res_cov_storage.data();
+  res.bmd_dist = res_bmd_dist_storage.empty() ? nullptr : res_bmd_dist_storage.data();
+
   convertFromPythonContRes(&res, pyRes);
 
   runBMDSContAnalysis(
@@ -2539,17 +3031,54 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
       &pyAnal->restricted, &pyAnal->countAllParmsOnBoundary
   );
 
+  // Validate output counts don't exceed allocated buffer sizes before copying back
+  if (res.nparms < 0 || static_cast<std::size_t>(res.nparms) != nparms) {
+    if (res.model != cont_model::exp_3) {
+      throw std::length_error("res.nparms changed unexpectedly during runBMDSContAnalysis");
+    }
+  }
+  if (res.dist_numE < 0 || static_cast<std::size_t>(res.dist_numE) != dist_numE) {
+    throw std::length_error("res.dist_numE changed unexpectedly during runBMDSContAnalysis");
+  }
+
   convertToPythonContRes(&res, pyRes);
 }
 
 void determineAdvDir(struct python_continuous_analysis *pyAnal) {
+  if (pyAnal == nullptr) {
+    throw std::invalid_argument("Null pointer passed to determineAdvDir");
+  }
+
+  // Validate counts before computing sizes or allocating buffers
+  if (pyAnal->n < 0 || pyAnal->parms < 0 || pyAnal->prior_cols < 0) {
+    throw std::out_of_range("pyAnal array counts cannot be negative");
+  }
+
+  const std::size_t n = static_cast<std::size_t>(pyAnal->n);
+  const std::size_t parms = static_cast<std::size_t>(pyAnal->parms);
+  const std::size_t prior_cols = static_cast<std::size_t>(pyAnal->prior_cols);
+
+  // Check for integer overflow before computing prior buffer size
+  if (parms > 0 && prior_cols > (std::numeric_limits<std::size_t>::max)() / parms) {
+    throw std::overflow_error("pyAnal prior matrix size overflow");
+  }
+  const std::size_t prior_size = parms * prior_cols;
+
+  // Allocate buffers for continuous_analysis
+  std::vector<double> anal_Y_storage(n);
+  std::vector<double> anal_doses_storage(n);
+  std::vector<double> anal_sd_storage(pyAnal->suff_stat ? n : 0);
+  std::vector<double> anal_n_group_storage(pyAnal->suff_stat ? n : 0);
+  std::vector<double> anal_prior_storage(prior_size);
+
   // convert pyAnal to anal
-  continuous_analysis anal;
-  anal.Y = new double[pyAnal->n];
-  anal.doses = new double[pyAnal->n];
-  anal.sd = new double[pyAnal->n];
-  anal.n_group = new double[pyAnal->n];
-  anal.prior = new double[pyAnal->parms * pyAnal->prior_cols];
+  continuous_analysis anal{};
+  anal.Y = anal_Y_storage.empty() ? nullptr : anal_Y_storage.data();
+  anal.doses = anal_doses_storage.empty() ? nullptr : anal_doses_storage.data();
+  anal.sd = anal_sd_storage.empty() ? nullptr : anal_sd_storage.data();
+  anal.n_group = anal_n_group_storage.empty() ? nullptr : anal_n_group_storage.data();
+  anal.prior = anal_prior_storage.empty() ? nullptr : anal_prior_storage.data();
+
   convertFromPythonContAnalysis(&anal, pyAnal);
   determineAdvDir(&anal);
   pyAnal->isIncreasing = anal.isIncreasing;
@@ -3437,45 +3966,38 @@ void additional_cont_calcs(
 ) {
   // if not suff_stat, then convert
   struct continuous_analysis GOFanal;
-  // arrays are needed for conversion to suff_stat
-  double *doses = (double *)malloc(anal->n * sizeof(double));
-  double *means = (double *)malloc(anal->n * sizeof(double));
-  double *n_group = (double *)malloc(anal->n * sizeof(double));
-  double *sd = (double *)malloc(anal->n * sizeof(double));
-  for (int i = 0; i < anal->n; i++) {
-    means[i] = anal->Y[i];
-    doses[i] = anal->doses[i];
-  }
-  bool isIncreasing = true;
-  double BMR = BMDS_MISSING;
-  double tail_prob = BMDS_MISSING;
-  int disttype = BMDS_MISSING;
-  double alpha = BMDS_MISSING;
-  int samples = BMDS_MISSING;
-  int degree = BMDS_MISSING;
-  int burnin = BMDS_MISSING;
-  int parms = BMDS_MISSING;
-  int prior_cols = BMDS_MISSING;
+
+  std::vector<double> doses;
+  std::vector<double> means;
+  std::vector<double> n_group;
+  std::vector<double> sd;
 
   if (anal->suff_stat) {
     GOFanal = *anal;
   } else {
+    // only allocate and copy when conversion is actually needed
+    doses.assign(anal->doses, anal->doses + anal->n);
+    means.assign(anal->Y, anal->Y + anal->n);
+    n_group.resize(anal->n);
+    sd.resize(anal->n);
+
     // copy analysis and convert to suff_stat
+    GOFanal.model = anal->model;
     GOFanal.n = anal->n;
-    GOFanal.doses = doses;
-    GOFanal.Y = means;
-    GOFanal.n_group = n_group;
-    GOFanal.sd = sd;
-    GOFanal.isIncreasing = isIncreasing;
-    GOFanal.BMR = BMR;
-    GOFanal.tail_prob = tail_prob;
-    GOFanal.disttype = disttype;
-    GOFanal.alpha = alpha;
-    GOFanal.samples = samples;
-    GOFanal.degree = degree;
-    GOFanal.burnin = burnin;
-    GOFanal.parms = parms;
-    GOFanal.prior_cols = prior_cols;
+    GOFanal.doses = doses.data();
+    GOFanal.Y = means.data();
+    GOFanal.n_group = n_group.data();
+    GOFanal.sd = sd.data();
+    GOFanal.isIncreasing = true;
+    GOFanal.BMR = BMDS_MISSING;
+    GOFanal.tail_prob = BMDS_MISSING;
+    GOFanal.disttype = BMDS_MISSING;
+    GOFanal.alpha = BMDS_MISSING;
+    GOFanal.samples = BMDS_MISSING;
+    GOFanal.degree = BMDS_MISSING;
+    GOFanal.burnin = BMDS_MISSING;
+    GOFanal.parms = BMDS_MISSING;
+    GOFanal.prior_cols = BMDS_MISSING;
     GOFanal.disttype = distribution::normal;  // needed for all distrubutions to avoid error in ln
                                               // conversion to suff_stats
     bmdsConvertSStat(anal, &GOFanal, true);
@@ -3484,8 +4006,10 @@ void additional_cont_calcs(
 
   continuous_expected_result GOFres;
   GOFres.n = GOFanal.n;
-  GOFres.expected = new double[GOFanal.n];
-  GOFres.sd = new double[GOFanal.n];
+  std::vector<double> tmp_expected(GOFanal.n);
+  std::vector<double> tmp_sd(GOFanal.n);
+  GOFres.expected = tmp_expected.data();
+  GOFres.sd = tmp_sd.data();
 
   bool useBmdsExpectation = !*isLoud;
   if (*isLoud) {
@@ -3580,9 +4104,6 @@ void additional_cont_calcs(
     aod->TOI.pVal.resize(4);
     calc_contAOD(anal, &GOFanal, res, bmdsRes, aod, *countAllParmsOnBoundary);
   }
-
-  delete[] GOFres.expected;
-  delete[] GOFres.sd;
 }
 
 void continuous_expectation_LOUD(
@@ -3698,20 +4219,15 @@ void additional_dicho_calcs(
   gofData.parms = anal->parms;
 
   struct dichotomous_PGOF_result gofRes;
-  double *gofExpected = (double *)malloc(anal->n * sizeof(double));
-  double *gofResidual = (double *)malloc(anal->n * sizeof(double));
-  double gofTestStat = BMDS_MISSING;
-  double gofPVal = BMDS_MISSING;
-  double gofDF = BMDS_MISSING;
-  double *ebUpper = (double *)malloc(anal->n * sizeof(double));
-  double *ebLower = (double *)malloc(anal->n * sizeof(double));
-  gofRes.n = anal->n;
-  gofRes.expected = gofExpected;
-  gofRes.residual = gofResidual;
-  gofRes.test_statistic = gofTestStat;
+  std::vector<double> gofExpected(anal->n);
+  std::vector<double> gofResidual(anal->n);
 
-  gofRes.p_value = gofPVal;
-  gofRes.df = gofDF;
+  gofRes.n = anal->n;
+  gofRes.expected = gofExpected.data();
+  gofRes.residual = gofResidual.data();
+  gofRes.test_statistic = BMDS_MISSING;
+  gofRes.p_value = BMDS_MISSING;
+  gofRes.df = BMDS_MISSING;
 
   compute_dichotomous_pearson_GOF(&gofData, &gofRes);
 
@@ -3746,10 +4262,6 @@ void additional_dicho_calcs(
     gof->ebUpper.push_back((eb1 + 1 + eb2) / ebDenom);
   }
 
-  // if (isLoud){
-  //   bmdsRes->BIC_equiv = BMDS_MISSING;
-  // } else {
-
   // calculate model chi^2 value
   bmdsRes->chisq = 0.0;
   for (int i = 0; i < gofRes.n; i++) {
@@ -3769,7 +4281,6 @@ void additional_dicho_calcs(
   bmdsRes->BIC_equiv =
       res->nparms / 2.0 * log(2.0 * M_PI) + res->max + 0.5 * log(max(0.0, cov.determinant()));
   bmdsRes->BIC_equiv = -1 * bmdsRes->BIC_equiv;
-  //}
 
   // calculate dichtomous analysis of deviance
   struct dichotomous_aod aod;
@@ -5313,9 +5824,12 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   // required for additional calcs
   int n = D.size();
   struct dichotomous_analysis anal;
-  anal.Y = new double[n];
-  anal.doses = new double[n];
-  anal.n_group = new double[n];
+  std::vector<double> tmp_Y(n);
+  std::vector<double> tmp_doses(n);
+  std::vector<double> tmp_n_group(n);
+  anal.Y = tmp_Y.data();
+  anal.doses = tmp_doses.data();
+  anal.n_group = tmp_n_group.data();
 
   // ensure we are using scaled doses
   for (int i = 0; i < D.rows(); i++) {
@@ -5422,10 +5936,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     anal.prior = pyMA->priors[i].data();
 
     struct dichotomous_model_result res;
-    res.parms = new double[nparms];
+    std::vector<double> tmp_parms(nparms);
+    std::vector<double> tmp_cov(nparms * nparms);
+    std::vector<double> tmp_bmd_dist(1);
     res.nparms = nparms;
-    res.cov = new double[nparms * nparms];
-    res.bmd_dist = new double[1];
+    res.parms = tmp_parms.data();
+    res.cov = tmp_cov.data();
+    res.bmd_dist = tmp_bmd_dist.data();
 
     convertFromPythonDichoAnalysis(&anal, &pyMA->pyDA);
 
@@ -5443,13 +5960,16 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     // need to rescale for BMDS form
     scale_dichoParms(pyMA->models[i], retParms);
 
-    // res.nparms = parmVec.size();
     std::vector<double> retParms2(retParms.data(), retParms.data() + retParms.size());
-    std::copy(retParms2.begin(), retParms2.end(), res.parms);
+
+    pyRes->models[i].parms = retParms2;
 
     // model and parms must be added
     anal.model = pyMA->models[i];
     anal.parms = pyMA->actual_parms[i];
+
+    // need to resize parms and cov vectors to match res.parms
+    pyRes->models[i].cov.assign(res.nparms * res.nparms, BMDS_MISSING);
 
     convertFromPythonDichoRes(&res, &pyRes->models[i]);
     res.max = combLoudRes->ll;
@@ -6132,9 +6652,12 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     CA.disttype = pyMA->loud_dist_type[i];
 
     continuous_model_result res;
-    res.parms = new double[pyRes->models[i].nparms];
-    res.cov = new double[pyRes->models[i].nparms * pyRes->models[i].nparms];
-    res.bmd_dist = new double[1];
+    std::vector<double> temp_parms(CA.parms, BMDS_MISSING);
+    std::vector<double> temp_cov(CA.parms * CA.parms, BMDS_MISSING);
+    std::vector<double> temp_bmd_dist(1, BMDS_MISSING);
+    res.parms = temp_parms.data();
+    res.cov = temp_cov.data();
+    res.bmd_dist = temp_bmd_dist.data();
     pyRes->models[i].dist_numE = 0;
     convertFromPythonContRes(&res, &pyRes->models[i]);
     res.max = pyRes->models[i].combinedLoudRes.ll;
@@ -6749,7 +7272,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   std::vector<double> tmpYp(Nobs);  // incidence (positive dependent var)
   std::vector<double> tmpYn(Nobs);  // negative dependent var
   std::vector<double> tmpy(2);
-  Eigen::Matrix2d tmpvcv(2, 2);
 
   index = 0;
   // convert nested data to dichotomous data
@@ -6773,6 +7295,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 
   if (pyAnal->model == nlogistic) {
     //  compute initial estimates
+    Eigen::Matrix2d tmpvcv = Eigen::Matrix2d::Zero();
     double ymin = 1.0;
     for (int i = 0; i < ngrp; i++) {
       W = tmpYp[i] / (tmpYp[i] + tmpYn[i]);

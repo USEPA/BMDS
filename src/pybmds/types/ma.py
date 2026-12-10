@@ -96,12 +96,19 @@ class DichotomousModelAverage:
         result.dist_numE = 200
         result.post_probs = [0.0] * result.nmodels
         if prior_class is PriorClass.bayesian_loud:
-            result.models = [
+            models_list = [
                 bmdscore.python_dichotomous_model_result() for _ in range(result.nmodels)
             ]
         else:
             result.bmd_dist = [0.0] * (2 * result.dist_numE)
-            result.models = [model.structs.result for model in models]
+            models_list = [model.structs.result for model in models]
+
+        for model_res, n_parms in zip(models_list, average.nparms, strict=False):
+            model_res.nparms = n_parms
+            model_res.parms = [0.0] * n_parms
+            model_res.cov = [0.0] * n_parms * n_parms
+        result.models = models_list
+
         result.bmdsRes = bmdsRes
 
         self.analysis = analysis

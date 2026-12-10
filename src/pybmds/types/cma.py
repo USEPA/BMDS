@@ -114,7 +114,14 @@ class ContinuousModelAverage:
         result.dist_numE = 200
 
         result.post_probs = [0.0] * result.nmodels
-        result.models = [bmdscore.python_continuous_model_result() for _ in range(result.nmodels)]
+        models_list = []
+        for n_parms in average.nparms:
+            model_res = bmdscore.python_continuous_model_result()
+            model_res.nparms = n_parms
+            model_res.parms = [0.0] * n_parms
+            model_res.cov = [0.0] * (n_parms * n_parms)
+            models_list.append(model_res)
+        result.models = models_list
 
         result.bmdsRes = bmdsRes
 

@@ -262,6 +262,11 @@ class ContinuousAnalysis(BaseModel):
         result.model = analysis.model
         result.dist_numE = constants.N_BMD_DIST
         result.nparms = analysis.parms
+        if analysis.model == bmdscore.cont_model.exp_3:
+            result.nparms -= 1
+        result.parms = [0.0] * result.nparms
+        result.cov = [0.0] * result.nparms * result.nparms
+        result.bmd_dist = [0.0] * result.dist_numE * 2
         result.gof = bmdscore.continuous_GOF()
         result.bmdsRes = bmdscore.BMDS_results()
         result.aod = bmdscore.continuous_AOD()

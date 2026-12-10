@@ -169,6 +169,9 @@ class DichotomousAnalysis(BaseModel):
         result.model = analysis.model
         result.dist_numE = 200
         result.nparms = analysis.parms
+        result.parms = [0.0] * result.nparms
+        result.cov = [0.0] * result.nparms * result.nparms
+        result.bmd_dist = [0.0] * result.dist_numE * 2
         result.gof = bmdscore.dichotomous_GOF()
         result.bmdsRes = bmdscore.BMDS_results()
         result.aod = bmdscore.dicho_AOD()
