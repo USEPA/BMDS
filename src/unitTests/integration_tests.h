@@ -43,9 +43,9 @@ void createDichoLoudAnalysisStructs(
 );
 
 void createContLoudAnalysisStructs(
-    std::vector<int> &models, std::vector<int> &dists,int BMD_type, double BMRF, double alpha, int weightOption, int iter,
-    int burnin, int chains, long seed, bool suffstat, int datatype, bool isIncreasing, bool detectAdvDir,
-    std::vector<double> &D, std::vector<double> &Y,
+    std::vector<int> &models, std::vector<int> &dists, int BMD_type, double BMRF, double alpha,
+    int weightOption, int iter, int burnin, int chains, long seed, bool suffstat, int datatype,
+    bool isIncreasing, bool detectAdvDir, std::vector<double> &D, std::vector<double> &Y,
     std::vector<double> &N, std::vector<double> &SD, python_continuousMA_analysis *ma_info,
     python_continuousMA_result *ma_res
 );

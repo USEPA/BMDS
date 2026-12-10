@@ -248,7 +248,7 @@ class ContinuousAnalysis(BaseModel):
         result.model = analysis.model
         result.dist_numE = constants.N_BMD_DIST
         result.nparms = analysis.parms
-        if (analysis.model == bmdscore.cont_model.exp_3):
+        if analysis.model == bmdscore.cont_model.exp_3:
             result.nparms -= 1
         result.parms = [0.0] * result.nparms
         result.cov = [0.0] * result.nparms * result.nparms

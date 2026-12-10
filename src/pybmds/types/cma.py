@@ -133,12 +133,6 @@ class ContinuousModelAverage:
         self.bmdsRes = result.bmdsRes  # use this version; copied on assignment above
 
     def execute(self) -> "ContinuousModelAverageResult":
-        print("DEBUG average.nparms:", self.average.nparms)
-        print(
-            "DEBUG result.models:",
-            [(m.nparms, len(m.parms), len(m.cov)) for m in self.result.models],
-        )
-        print(inspect_cpp_obj(self.average))
         bmdscore.pythonBMDSLoud(self.average, self.result)
         return self
 

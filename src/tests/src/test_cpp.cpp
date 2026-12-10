@@ -1303,8 +1303,8 @@ void runPythonDichoAnalysis() {
   res.dist_numE = 200;
   res.nparms = anal.parms;
   res.parms.assign(res.nparms, BMDS_MISSING);
-  res.cov.assign(res.nparms*res.nparms, BMDS_MISSING);
-  res.bmd_dist.assign(res.dist_numE*2, BMDS_MISSING);
+  res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
 
   pythonBMDSDicho(&anal, &res);
 
@@ -2403,7 +2403,7 @@ void runPythonContLoud() {
   ma_info.nmodels = nmodels;
   ma_info.prior_cols = std::vector<int>(nmodels, 5);
   ma_info.seed = seed;
-  
+
   ma_info.priors = createDefaultPriors(&ma_info);
 
   std::vector<int> numParms;
@@ -2420,14 +2420,8 @@ void runPythonContLoud() {
     res[i].dist = dists[i];
     res[i].nparms = numParms[i];
     res[i].parms.assign(res[i].nparms, BMDS_MISSING);
-    res[i].cov.assign(res[i].nparms*res[i].nparms, BMDS_MISSING);
+    res[i].cov.assign(res[i].nparms * res[i].nparms, BMDS_MISSING);
   }
-
-  //std::vector<std::vector<double>> parms;
-  //for (int i = 0; i < nmodels; i++) {
-  //  std::vector<double> newParms;
-  //  res[i].parms = newParms;
-  //}
 
   struct BMDSMA_results bmdsRes;
   bmdsRes.BMD.assign(nmodels, BMDS_MISSING);
@@ -4311,8 +4305,8 @@ void runPythonContAnalysis() {
   res.nparms = anal.parms;
   res.dist_numE = 100;
   res.parms.assign(res.nparms, BMDS_MISSING);
-  res.cov.assign(res.nparms*res.nparms, BMDS_MISSING);
-  res.bmd_dist.assign(res.dist_numE*2, BMDS_MISSING);
+  res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
 
   struct BMDS_results BMDSres;
   // set all parms as unbounded initially

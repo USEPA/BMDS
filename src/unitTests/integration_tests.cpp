@@ -157,9 +157,6 @@ void runDichoLoudAnalysis() {
   double alpha = 0.05;
   int weightOption = 3;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
 
-  //int iter = 1000;
-  //int burnin = 100;
-  //int chains = 1;
   int iter = 20000;
   int burnin = 4000;
   int chains = 4;
@@ -219,16 +216,16 @@ void runContLoudAnalysis() {
   struct python_continuousMA_analysis ma_info;
   struct python_continuousMA_result ma_res;
   createContLoudAnalysisStructs(
-    models, dists, BMD_type, BMRF, alpha, weightOption, iter, burnin, chains, seed, suffStat, datatype, 
-    isIncreasing, detectAdvDir, D, Y, N, SD, &ma_info, &ma_res);
+      models, dists, BMD_type, BMRF, alpha, weightOption, iter, burnin, chains, seed, suffStat,
+      datatype, isIncreasing, detectAdvDir, D, Y, N, SD, &ma_info, &ma_res
+  );
 
   pythonBMDSLoud(&ma_info, &ma_res);
-  
+
   expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 38.0748, 1e-4));
   expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.4102, 1e-4));
   expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.3116, 1e-4));
 }
-
 
 // Helper routines
 
@@ -633,8 +630,8 @@ void createDichoAnalysisStructs(
   res->dist_numE = dist_numE;
   res->nparms = anal->parms;
   res->parms.assign(res->nparms, BMDS_MISSING);
-  res->cov.assign(res->nparms*res->nparms, BMDS_MISSING);
-  res->bmd_dist.assign(res->dist_numE*2, BMDS_MISSING);
+  res->cov.assign(res->nparms * res->nparms, BMDS_MISSING);
+  res->bmd_dist.assign(res->dist_numE * 2, BMDS_MISSING);
 
   return;
 }
@@ -1067,9 +1064,8 @@ void createContAnalysisStructs(
   res->nparms = anal->parms;
   res->dist_numE = dist_numE;
   res->parms.assign(res->nparms, BMDS_MISSING);
-  res->cov.assign(res->nparms*res->nparms, BMDS_MISSING);
-  res->bmd_dist.assign(res->dist_numE*2, BMDS_MISSING);
-
+  res->cov.assign(res->nparms * res->nparms, BMDS_MISSING);
+  res->bmd_dist.assign(res->dist_numE * 2, BMDS_MISSING);
 
   struct BMDS_results BMDSres;
   // set all parms as unbounded initially
@@ -1196,13 +1192,12 @@ void createDichoLoudAnalysisStructs(
   bmdsRes.BMDU_MA = BMDS_MISSING;
 
   ma_res->bmdsRes = bmdsRes;
-
 }
 
 void createContLoudAnalysisStructs(
-    std::vector<int> &models, std::vector<int> &dists,int BMD_type, double BMRF, double alpha, int weightOption, int iter,
-    int burnin, int chains, long seed, bool suffStat, int datatype, bool isIncreasing, bool detectAdvDir,
-    std::vector<double> &D, std::vector<double> &Y,
+    std::vector<int> &models, std::vector<int> &dists, int BMD_type, double BMRF, double alpha,
+    int weightOption, int iter, int burnin, int chains, long seed, bool suffStat, int datatype,
+    bool isIncreasing, bool detectAdvDir, std::vector<double> &D, std::vector<double> &Y,
     std::vector<double> &N, std::vector<double> &SD, python_continuousMA_analysis *ma_info,
     python_continuousMA_result *ma_res
 ) {
@@ -1211,8 +1206,7 @@ void createContLoudAnalysisStructs(
 
   // check data array sizes for consistency
   if (suffStat) {
-    if (numDataRows != Y.size() || Y.size() != N.size() ||
-        N.size() != SD.size()) {
+    if (numDataRows != Y.size() || Y.size() != N.size() || N.size() != SD.size()) {
       printf("Number of data elements are not consistent\nExiting Code\n");
       exit(-1);
     }
@@ -1253,7 +1247,7 @@ void createContLoudAnalysisStructs(
 
   int prCols = 5;
   anal.prior_cols = prCols;
-  anal.parms = 0; //this is not used, but needed to pass validation checks
+  anal.parms = 0;  // this is not used, but needed to pass validation checks
 
   std::vector<int> priorCols(nmodels, prCols);
   std::vector<int> numParms;
@@ -1285,7 +1279,7 @@ void createContLoudAnalysisStructs(
     res[i].model = models[i];
     res[i].nparms = numParms[i];
     res[i].parms.assign(res[i].nparms, BMDS_MISSING);
-    res[i].cov.assign(res[i].nparms*res[i].nparms, BMDS_MISSING);
+    res[i].cov.assign(res[i].nparms * res[i].nparms, BMDS_MISSING);
   }
 
   ma_res->nmodels = nmodels;
@@ -1302,9 +1296,7 @@ void createContLoudAnalysisStructs(
   bmdsRes.BMDU_MA = BMDS_MISSING;
 
   ma_res->bmdsRes = bmdsRes;
-
 }
-
 
 void createMultitumorAnalysis(
     int BMD_type, double BMR, double alpha, std::vector<std::vector<double>> doses,
@@ -1365,9 +1357,9 @@ void createMultitumorAnalysis(
         modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
         modAnal.parms = modAnal.degree + 1;
         modRes.nparms = modAnal.parms;
-	modRes.parms.assign(modRes.nparms, BMDS_MISSING);
-	modRes.cov.assign(modRes.nparms*modRes.nparms, BMDS_MISSING);
-	modRes.bmd_dist.assign(modRes.dist_numE*2, BMDS_MISSING);
+        modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+        modRes.cov.assign(modRes.nparms * modRes.nparms, BMDS_MISSING);
+        modRes.bmd_dist.assign(modRes.dist_numE * 2, BMDS_MISSING);
         modGroup.push_back(modAnal);
         modResGroup.push_back(modRes);
         count++;
@@ -1377,8 +1369,8 @@ void createMultitumorAnalysis(
       modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
       modRes.nparms = modAnal.parms;
       modRes.parms.assign(modRes.nparms, BMDS_MISSING);
-      modRes.cov.assign(modRes.nparms*modRes.nparms, BMDS_MISSING);
-      modRes.bmd_dist.assign(modRes.dist_numE*2, BMDS_MISSING);
+      modRes.cov.assign(modRes.nparms * modRes.nparms, BMDS_MISSING);
+      modRes.bmd_dist.assign(modRes.dist_numE * 2, BMDS_MISSING);
       modGroup.push_back(modAnal);
       modResGroup.push_back(modRes);
       count = 1;

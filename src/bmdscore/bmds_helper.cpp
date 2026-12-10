@@ -1307,8 +1307,8 @@ void scale_dichoParms(int model, Eigen::VectorXd &parms) {
 void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results *bmdsRes) {
   std::vector<double> temp_adj(res->nparms);
   double *adj = temp_adj.data();  // adjustments for transformed parameters
-  int diagInd = 0;                        // 1d index of 2d diagonal location
-  double tmp = 0;                         // used for tmp calculations
+  int diagInd = 0;                // 1d index of 2d diagonal location
+  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1359,7 +1359,6 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
       bmdsRes->upperConf[i] = res->parms[i] + bmdsRes->stdErr[i] * BMDS_QNORM;
     }
   }
-
 }
 
 void BMDS_ENTRY_API __stdcall runBMDSContAnalysis(
@@ -1514,8 +1513,8 @@ void rescale_contParms(int model, int nparms, double *parms) {
 void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *bmdsRes) {
   std::vector<double> temp_adj(res->nparms);
   double *adj = temp_adj.data();  // adjustments for transformed parameters
-  int diagInd = 0;                        // 1d index of 2d diagonal location
-  double tmp = 0;                         // used for tmp calculations
+  int diagInd = 0;                // 1d index of 2d diagonal location
+  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1752,14 +1751,17 @@ void calcTestsOfInterest(struct continuous_AOD *aod) {
 void determineAdvDir(struct continuous_analysis *CA) {
   int n_rows;
 
-  if (n_rows <= 0) {CA->isIncreasing = false; return;} //handle edge case
+  if (n_rows <= 0) {
+    CA->isIncreasing = false;
+    return;
+  }  // handle edge case
 
   struct continuous_analysis CAnew{};
 
   std::vector<double> tmpD, tmpY, tmpN, tmpSD;
 
   if (!CA->suff_stat) {
-    //only allocate if actually needed
+    // only allocate if actually needed
     tmpD.resize(CA->n);
     tmpY.resize(CA->n);
     tmpN.resize(CA->n);
@@ -1770,7 +1772,7 @@ void determineAdvDir(struct continuous_analysis *CA) {
     CAnew.n_group = tmpN.data();
     CAnew.sd = tmpSD.data();
     CAnew.disttype = CA->disttype;
-    
+
     bmdsConvertSStat(CA, &CAnew, true);
     n_rows = CAnew.n;
   } else {
@@ -1779,12 +1781,12 @@ void determineAdvDir(struct continuous_analysis *CA) {
   }
 
   Eigen::MatrixXd X(n_rows, 2);
-  Eigen::VectorXd W_diag(n_rows); //just store the diagonal
+  Eigen::VectorXd W_diag(n_rows);  // just store the diagonal
   Eigen::VectorXd Y(n_rows);
 
-  const auto& src = (!CA->suff_stat) ? CAnew : *CA;
-  
-  for (int i=0; i<n_rows; i++){
+  const auto &src = (!CA->suff_stat) ? CAnew : *CA;
+
+  for (int i = 0; i < n_rows; i++) {
     X(i, 0) = 1.0;
     X(i, 1) = src.doses[i];
     W_diag(i) = src.n_group[i];
@@ -1792,11 +1794,10 @@ void determineAdvDir(struct continuous_analysis *CA) {
   }
 
   Eigen::VectorXd beta = (X.transpose() * W_diag.asDiagonal() * X)
-	  .colPivHouseholderQr()
-	  .solve(X.transpose() * W_diag.asDiagonal() * Y);
+                             .colPivHouseholderQr()
+                             .solve(X.transpose() * W_diag.asDiagonal() * Y);
 
   CA->isIncreasing = (beta(1) > 0);
-
 }
 
 void bmdsConvertSStat(
@@ -2204,13 +2205,11 @@ void cleanDouble(double *val) {
 
 string BMDS_ENTRY_API __stdcall version() { return BMDS_VERSION; }
 
-
-//conversion methods to and from python
+// conversion methods to and from python
 
 void convertToPythonDichoRes(
     struct dichotomous_model_result *res, struct python_dichotomous_model_result *pyRes
 ) {
-
   if (res == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertToPythonDichoRes");
   }
@@ -2280,7 +2279,6 @@ void convertToPythonDichoRes(
 void convertFromPythonDichoAnalysis(
     struct dichotomous_analysis *anal, struct python_dichotomous_analysis *pyAnal
 ) {
-
   if (anal == nullptr || pyAnal == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertFromPythonDichoAnalysis");
   }
@@ -2315,7 +2313,7 @@ void convertFromPythonDichoAnalysis(
   if (prior_size > 0 && anal->prior == nullptr) {
     throw std::invalid_argument("Null destination prior pointer with non-zero prior size");
   }
-  
+
   anal->model = pyAnal->model;
   anal->n = pyAnal->n;
   anal->BMD_type = pyAnal->BMD_type;
@@ -2341,7 +2339,6 @@ void convertFromPythonDichoAnalysis(
 void convertFromPythonDichoRes(
     struct dichotomous_model_result *res, struct python_dichotomous_model_result *pyRes
 ) {
-
   if (res == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertFromPythonDichoRes");
   }
@@ -2407,7 +2404,6 @@ void convertFromPythonDichoRes(
 void convertFromPythonDichoMAAnalysis(
     struct dichotomousMA_analysis *MA, struct python_dichotomousMA_analysis *pyMA
 ) {
-
   if (MA == nullptr || pyMA == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertFromPythonDichoMAAnalysis");
   }
@@ -2475,7 +2471,6 @@ void convertFromPythonDichoMAAnalysis(
 void convertFromPythonDichoMARes(
     struct dichotomousMA_result *res, struct python_dichotomousMA_result *pyRes
 ) {
-
   if (res == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertFromPythonDichoMARes");
   }
@@ -2526,7 +2521,6 @@ void convertFromPythonDichoMARes(
 void convertFromPythonContAnalysis(
     struct continuous_analysis *anal, struct python_continuous_analysis *pyAnal
 ) {
-
   if (anal == nullptr || pyAnal == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertFromPythonContAnalysis");
   }
@@ -2599,7 +2593,7 @@ void convertFromPythonContAnalysis(
     std::copy(pyAnal->Y.begin(), pyAnal->Y.end(), anal->Y);
     std::copy(pyAnal->doses.begin(), pyAnal->doses.end(), anal->doses);
 
-    if (pyAnal->suff_stat){
+    if (pyAnal->suff_stat) {
       std::copy(pyAnal->n_group.begin(), pyAnal->n_group.end(), anal->n_group);
       std::copy(pyAnal->sd.begin(), pyAnal->sd.end(), anal->sd);
     }
@@ -2608,13 +2602,11 @@ void convertFromPythonContAnalysis(
   if (prior_size > 0) {
     std::copy(pyAnal->prior.begin(), pyAnal->prior.end(), anal->prior);
   }
-
 }
 
 void convertFromPythonContRes(
     struct continuous_model_result *res, struct python_continuous_model_result *pyRes
 ) {
-
   if (res == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertFromPythonContRes");
   }
@@ -2679,7 +2671,6 @@ void convertFromPythonContRes(
 void convertToPythonContRes(
     struct continuous_model_result *res, struct python_continuous_model_result *pyRes
 ) {
-
   if (res == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to convertToPythonContRes");
   }
@@ -2747,7 +2738,6 @@ void convertToPythonContRes(
 void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
     struct python_dichotomous_analysis *pyAnal, struct python_dichotomous_model_result *pyRes
 ) {
-
   if (pyAnal == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to pythonBMDSDicho");
   }
@@ -2825,7 +2815,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
 void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
-
   if (pyMA == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to pythonBMDSDichoMA");
   }
@@ -2931,7 +2920,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
   maRes.bmd_dist = ma_bmd_dist_storage.empty() ? nullptr : ma_bmd_dist_storage.data();
 
   runBMDSDichoMA(&MA, &DA, &maRes, &pyRes->bmdsRes);
-  
+
   // Validate output counts before copying results
   if (maRes.nmodels < 0 || static_cast<std::size_t>(maRes.nmodels) != res_nmodels) {
     throw std::length_error("maRes.nmodels changed unexpectedly during runBMDSDichoMA");
@@ -2974,7 +2963,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
 void BMDS_ENTRY_API __stdcall pythonBMDSCont(
     struct python_continuous_analysis *pyAnal, struct python_continuous_model_result *pyRes
 ) {
-
   if (pyAnal == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to pythonBMDSCont");
   }
@@ -3008,13 +2996,12 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
   const std::size_t cov_size = nparms * nparms;
   const std::size_t bmd_dist_size = dist_numE * 2;
 
-  //Allocate buffers for continuous_analysis
+  // Allocate buffers for continuous_analysis
   std::vector<double> anal_Y_storage(n);
   std::vector<double> anal_doses_storage(n);
   std::vector<double> anal_sd_storage(pyAnal->suff_stat ? n : 0);
   std::vector<double> anal_n_group_storage(pyAnal->suff_stat ? n : 0);
   std::vector<double> anal_prior_storage(prior_size);
-
 
   // convert pyAnal to anal
   continuous_analysis anal{};
@@ -3027,7 +3014,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
   convertFromPythonContAnalysis(&anal, pyAnal);
 
   // convert pyRes to res
-  //Allocate buffers for continuous_model_result
+  // Allocate buffers for continuous_model_result
   std::vector<double> res_parms_storage(nparms);
   std::vector<double> res_cov_storage(cov_size);
   std::vector<double> res_bmd_dist_storage(bmd_dist_size);
@@ -3044,9 +3031,9 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
       &pyAnal->restricted, &pyAnal->countAllParmsOnBoundary
   );
 
-  //Validate output counts don't exceed allocated buffer sizes before copying back
+  // Validate output counts don't exceed allocated buffer sizes before copying back
   if (res.nparms < 0 || static_cast<std::size_t>(res.nparms) != nparms) {
-    if (res.model != cont_model::exp_3){
+    if (res.model != cont_model::exp_3) {
       throw std::length_error("res.nparms changed unexpectedly during runBMDSContAnalysis");
     }
   }
@@ -3058,7 +3045,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSCont(
 }
 
 void determineAdvDir(struct python_continuous_analysis *pyAnal) {
-
   if (pyAnal == nullptr) {
     throw std::invalid_argument("Null pointer passed to determineAdvDir");
   }
@@ -3980,15 +3966,6 @@ void additional_cont_calcs(
 ) {
   // if not suff_stat, then convert
   struct continuous_analysis GOFanal;
-  // arrays are needed for conversion to suff_stat
-//  double *doses = (double *)malloc(anal->n * sizeof(double));
-//  double *means = (double *)malloc(anal->n * sizeof(double));
-//  double *n_group = (double *)malloc(anal->n * sizeof(double));
-//  double *sd = (double *)malloc(anal->n * sizeof(double));
-//  for (int i = 0; i < anal->n; i++) {
-//    means[i] = anal->Y[i];
-//    doses[i] = anal->doses[i];
-//  }
 
   std::vector<double> doses;
   std::vector<double> means;
@@ -4007,10 +3984,6 @@ void additional_cont_calcs(
     // copy analysis and convert to suff_stat
     GOFanal.model = anal->model;
     GOFanal.n = anal->n;
-    //GOFanal.doses = doses;
-    //GOFanal.Y = means;
-    //GOFanal.n_group = n_group;
-    //GOFanal.sd = sd;
     GOFanal.doses = doses.data();
     GOFanal.Y = means.data();
     GOFanal.n_group = n_group.data();
@@ -4131,7 +4104,6 @@ void additional_cont_calcs(
     aod->TOI.pVal.resize(4);
     calc_contAOD(anal, &GOFanal, res, bmdsRes, aod, *countAllParmsOnBoundary);
   }
-
 }
 
 void continuous_expectation_LOUD(
@@ -4250,13 +4222,6 @@ void additional_dicho_calcs(
   std::vector<double> gofExpected(anal->n);
   std::vector<double> gofResidual(anal->n);
 
-  //double *gofExpected = (double *)malloc(anal->n * sizeof(double));
-  //double *gofResidual = (double *)malloc(anal->n * sizeof(double));
-  //double gofTestStat = BMDS_MISSING;
-  //double gofPVal = BMDS_MISSING;
-  //double gofDF = BMDS_MISSING;
-  //double *ebUpper = (double *)malloc(anal->n * sizeof(double));
-  //double *ebLower = (double *)malloc(anal->n * sizeof(double));
   gofRes.n = anal->n;
   gofRes.expected = gofExpected.data();
   gofRes.residual = gofResidual.data();
@@ -4297,10 +4262,6 @@ void additional_dicho_calcs(
     gof->ebUpper.push_back((eb1 + 1 + eb2) / ebDenom);
   }
 
-  // if (isLoud){
-  //   bmdsRes->BIC_equiv = BMDS_MISSING;
-  // } else {
-
   // calculate model chi^2 value
   bmdsRes->chisq = 0.0;
   for (int i = 0; i < gofRes.n; i++) {
@@ -4320,7 +4281,6 @@ void additional_dicho_calcs(
   bmdsRes->BIC_equiv =
       res->nparms / 2.0 * log(2.0 * M_PI) + res->max + 0.5 * log(max(0.0, cov.determinant()));
   bmdsRes->BIC_equiv = -1 * bmdsRes->BIC_equiv;
-  //}
 
   // calculate dichtomous analysis of deviance
   struct dichotomous_aod aod;
@@ -5977,7 +5937,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
 
     struct dichotomous_model_result res;
     std::vector<double> tmp_parms(nparms);
-    std::vector<double> tmp_cov(nparms*nparms);
+    std::vector<double> tmp_cov(nparms * nparms);
     std::vector<double> tmp_bmd_dist(1);
     res.nparms = nparms;
     res.parms = tmp_parms.data();
@@ -6007,9 +5967,9 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     // model and parms must be added
     anal.model = pyMA->models[i];
     anal.parms = pyMA->actual_parms[i];
-    
+
     // need to resize parms and cov vectors to match res.parms
-    pyRes->models[i].cov.assign(res.nparms*res.nparms, BMDS_MISSING);
+    pyRes->models[i].cov.assign(res.nparms * res.nparms, BMDS_MISSING);
 
     convertFromPythonDichoRes(&res, &pyRes->models[i]);
     res.max = combLoudRes->ll;
@@ -6693,7 +6653,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
 
     continuous_model_result res;
     std::vector<double> temp_parms(CA.parms, BMDS_MISSING);
-    std::vector<double> temp_cov(CA.parms*CA.parms, BMDS_MISSING);
+    std::vector<double> temp_cov(CA.parms * CA.parms, BMDS_MISSING);
     std::vector<double> temp_bmd_dist(1, BMDS_MISSING);
     res.parms = temp_parms.data();
     res.cov = temp_cov.data();
