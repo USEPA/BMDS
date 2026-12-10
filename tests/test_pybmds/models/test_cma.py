@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import pybmds
-from pybmds.constants import DistType, PriorClass
+from pybmds.constants import BMDS_BLANK_VALUE, DistType, PriorClass
 from pybmds.models import continuous
 from pybmds.models.cma import BmdModelAveragingContinuous
 from pybmds.types.cma import ContinuousModelAverage, ContinuousModelAverageResult
@@ -14,6 +14,66 @@ from pybmds.types.continuous import ContinuousModelSettings
 
 ## TO DO - to change when we have actual results from models
 class TestContinuousMa:
+    @pytest.fixture
+    def bridge_session(self):
+        dataset = pybmds.ContinuousDataset(
+            doses=[0, 50, 100, 200, 400],
+            ns=[200] * 5,
+            means=[5.26, 5.56, 6.13, 8.24, 11.23],
+            stdevs=[2.23, 2.37, 2.45, 2.64, 2.99],
+        )
+        return pybmds.Session(dataset=dataset)
+
+    @pytest.mark.parametrize(
+        ("models", "bmr", "expect_weights"),
+        [
+            ([pybmds.Models.Power, pybmds.Models.ExponentialM3], 1, True),
+            ([pybmds.Models.Hill, pybmds.Models.ExponentialM5], 1000, False),
+        ],
+        ids=["large-groups", "no-usable-models"],
+    )
+    def test_bridge_weights_required_for_mixture(self, bridge_session, models, bmr, expect_weights):
+        for model in models:
+            bridge_session.add_model(
+                model,
+                {
+                    "disttype": DistType.normal,
+                    "priors": PriorClass.bayesian_loud,
+                    "n_chains": 1,
+                    "samples": 1000,
+                    "burnin": 100,
+                    "seed": 421,
+                    "bmr": bmr,
+                },
+            )
+        bridge_session.add_model_averaging(weight_option="bridge")
+        average = bridge_session.model_average
+
+        if expect_weights:
+            bridge_session.execute()
+            native = average.structs.result
+            assert all(model.bmdsRes.validResult for model in native.models)
+            factors = np.array([model.combinedLoudRes.int_factor for model in native.models])
+            assert np.isfinite(factors).all()
+            assert (factors != BMDS_BLANK_VALUE).all()
+            weights = average.results.posteriors
+            assert np.isfinite(weights).all()
+            assert (weights > 0).all()
+            assert weights.sum() == pytest.approx(1.0)
+            expected = np.exp(factors - factors.max())
+            np.testing.assert_allclose(weights, expected / expected.sum())
+            assert np.isfinite(average.results.bmd) and average.results.bmd > 0
+        else:
+            with pytest.raises(
+                RuntimeError, match="could not compute valid normalized Bridge weights"
+            ):
+                bridge_session.execute()
+            native = average.structs.result
+            assert all(not model.bmdsRes.validResult for model in native.models)
+            assert native.bmdsRes.BMD_MA == BMDS_BLANK_VALUE
+            assert native.bmd_dist == []
+            assert average.results is None
+
     def test_model_settings_accept_defaults_instances_and_dicts(self):
         defaults = BmdModelAveragingContinuous.get_model_settings(None, None)
         assert isinstance(defaults, ContinuousModelSettings)

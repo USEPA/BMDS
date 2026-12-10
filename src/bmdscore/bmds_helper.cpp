@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <ctime>
 #include <iomanip>
 #include <numeric>
@@ -3403,6 +3404,57 @@ Eigen::VectorXd loud_likelihood(
   return loglik;
 }
 
+static double log1pExp(double x) {
+  return (x > 0.0 ? x : 0.0) + std::log1p(std::exp(-std::abs(x)));
+}
+
+static double estimateLogBridgeFactor(
+    const Eigen::VectorXd &proposalLogRatios, const Eigen::VectorXd &posteriorLogRatios
+) {
+  if (proposalLogRatios.size() == 0 || posteriorLogRatios.size() == 0 ||
+      !posteriorLogRatios.allFinite()) {
+    return BMDS_MISSING;
+  }
+  for (Eigen::Index i = 0; i < proposalLogRatios.size(); ++i) {
+    // A proposal draw outside the posterior support contributes zero.
+    if (std::isnan(proposalLogRatios(i)) ||
+        proposalLogRatios(i) == std::numeric_limits<double>::infinity()) {
+      return BMDS_MISSING;
+    }
+  }
+
+  // Start on the scale of the observed log density ratios.
+  double logFactor = posteriorLogRatios.mean();
+  constexpr int maxIterations = 1000;
+  constexpr double logTolerance = 1e-8;
+  Eigen::VectorXd logNumerator(proposalLogRatios.size());
+  Eigen::VectorXd logDenominator(posteriorLogRatios.size());
+  const double logProposalCount = std::log(proposalLogRatios.size());
+  const double logPosteriorCount = std::log(posteriorLogRatios.size());
+
+  // The equal bridge coefficients cancel. Factor out the current estimate from
+  // the denominator so the difference of log means is the change in logFactor.
+  for (int iteration = 0; iteration < maxIterations; ++iteration) {
+    for (Eigen::Index i = 0; i < logNumerator.size(); ++i) {
+      logNumerator(i) = -log1pExp(logFactor - proposalLogRatios(i));
+    }
+    for (Eigen::Index i = 0; i < logDenominator.size(); ++i) {
+      logDenominator(i) = -log1pExp(posteriorLogRatios(i) - logFactor);
+    }
+    const double logNum = logsumexp(logNumerator) - logProposalCount;
+    const double logDen = logsumexp(logDenominator) - logPosteriorCount;
+    const double change = logNum - logDen;
+    logFactor += change;
+    if (!std::isfinite(logFactor)) {
+      return BMDS_MISSING;
+    }
+    if (std::abs(change) <= logTolerance) {
+      return logFactor;
+    }
+  }
+  return BMDS_MISSING;
+}
+
 void bridge_sample(
     Eigen::MatrixXd &R, const Eigen::MatrixXd &mu, const struct fitInput *loudIn,
     struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative
@@ -3496,27 +3548,7 @@ void bridge_sample(
     dg(g_estimate, log_mu, log_cov, isNegative, g_g);
     dg(R, log_mu, log_cov, isNegative, g_post);
 
-    double p1 = 0.01;
-    double log_p1 = 0.0;
-
-    for (int i = 0; i < 20; ++i) {
-      Eigen::VectorXd log_num_weights(post.size());
-      Eigen::VectorXd log_den_weights(post.size());
-
-      for (int j = 0; j < post.size(); ++j) {
-        log_num_weights(j) = -1.0 * log(0.5 + 0.5 * exp(log(p1) + g_g(j) - post_g(j)));
-        log_den_weights(j) = -1.0 * log(0.5 * exp(post(j) - g_post(j)) + 0.5 * exp(log(p1)));
-      }
-
-      // call logsumexp
-      double log_num = logsumexp(log_num_weights) - log(log_num_weights.size());
-      double log_den = logsumexp(log_den_weights) - log(log_den_weights.size());
-
-      log_p1 = log_num - log_den;
-      p1 = exp(log_p1);
-    }
-
-    int_factor = log_p1;
+    int_factor = estimateLogBridgeFactor(post_g - g_g, post - g_post);
   }
 
   loudOut->int_factor = int_factor;
@@ -3525,6 +3557,9 @@ void bridge_sample(
 
 double logsumexp(Eigen::VectorXd X) {
   double m = X.maxCoeff();
+  if (!std::isfinite(m)) {
+    return m;
+  }
 
   double ret = 0;
   for (int i = 0; i < X.size(); ++i) {
@@ -6108,16 +6143,13 @@ void calcLoudPosteriors(
     std::vector<double> &waic, std::vector<double> &int_factor,
     std::vector<double> &posterior_probs, int weightOption, std::vector<bool> &isValid
 ) {
-  int nmodels;
   // waic calcs
   if (weightOption != 2) {
-    nmodels = waic.size();
     calcLoudWeights(waic, isValid);
   }
 
   // int_factor calcs
   if (weightOption != 1) {
-    nmodels = int_factor.size();
     calcLoudWeights(int_factor, isValid);
   }
 
@@ -6152,9 +6184,22 @@ void calcLoudPosteriors(
       break;
     }
     default: {
-      std::cout << "incorrect weight option for Loud approach" << std::endl;
-      break;
+      throw std::invalid_argument("Invalid LOUD model weighting option.");
     }
+  }
+
+  const double total = std::accumulate(posterior_probs.begin(), posterior_probs.end(), 0.0);
+  const bool normalized = std::abs(total - 1.0) <= 1e-10;
+  const bool validWeights =
+      std::all_of(posterior_probs.begin(), posterior_probs.end(), [](double weight) {
+        return std::isfinite(weight) && weight >= 0.0 && weight <= 1.0;
+      });
+  if (!normalized || !validWeights) {
+    const char *method = weightOption == 2 ? "Bridge" : "model";
+    throw std::runtime_error(
+        std::string("LOUD model averaging could not compute valid normalized ") + method +
+        " weights."
+    );
   }
 }
 
