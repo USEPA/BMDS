@@ -1,9 +1,22 @@
 import numpy as np
+import pytest
 
 import pybmds
 
 
 class TestMultitumor:
+    @pytest.mark.parametrize("degree", [0, 1])
+    def test_rejects_full_incidence_at_every_dose(self, mt_datasets, degree):
+        saturated = pybmds.DichotomousDataset(
+            doses=[0, 25, 75, 125],
+            ns=[18, 19, 20, 21],
+            incidences=[18, 19, 20, 21],
+        )
+        session = pybmds.Multitumor([mt_datasets[0], saturated], degrees=[0, degree])
+
+        with pytest.raises(ValueError, match="100% incidence in every dose group"):
+            session.execute()
+
     def test_execute(self, mt_datasets, rewrite_data_files, data_path):
         # Check base case where all datasets can be modeled
         degrees = [3, 0, 0]

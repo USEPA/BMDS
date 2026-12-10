@@ -1,11 +1,43 @@
-from typing import Any
+from typing import Annotated, Any, Self
 
 import numpy as np
-from pydantic import GetCoreSchemaHandler
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, model_validator
 from pydantic_core import CoreSchema, core_schema
 
 from .. import bmdscore
-from ..constants import BMDS_BLANK_VALUE
+from ..constants import BMDS_BLANK_VALUE, PriorClass
+from .priors import ModelPriors
+
+
+class LoudModelSettings(BaseModel):
+    samples: Annotated[int, Field(ge=1_000, le=100_000)] | None = None
+    burnin: Annotated[int, Field(ge=100, le=20_000)] | None = None
+    n_chains: Annotated[int, Field(ge=1, le=4)] = 1
+    priors: PriorClass | ModelPriors | None = None
+
+    model_config = ConfigDict(extra="forbid", revalidate_instances="always")
+
+    @model_validator(mode="after")
+    def validate_loud_mcmc_settings(self) -> Self:
+        prior_class = (
+            self.priors.prior_class if isinstance(self.priors, ModelPriors) else self.priors
+        )
+        if prior_class is None:
+            return self  # The model will resolve its default prior class.
+        if prior_class is not PriorClass.bayesian_loud:
+            if self.samples is not None or self.burnin is not None:
+                raise ValueError("samples and burnin can only be set for Bayesian LOUD models.")
+            return self
+
+        samples = 50_000 if self.samples is None else self.samples
+        burnin = 5_000 if self.burnin is None else self.burnin
+        if samples * self.n_chains > 100_000:
+            raise ValueError("LOUD total samples across all chains cannot exceed 100000.")
+        if 5 * burnin > samples:
+            raise ValueError("LOUD burnin cannot exceed 20% of samples per chain.")
+        self.samples = samples
+        self.burnin = burnin
+        return self
 
 
 def residual_of_interest(bmd: float, doses: list[float], residuals: list[float]) -> float:

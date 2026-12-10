@@ -148,6 +148,56 @@ class TestDichotomousMa:
         res = session.model_average.results
         assert np.allclose([57.1, 65.9, 75.0], [res.bmdl, res.bmd, res.bmdu], atol=5)
 
+    @pytest.mark.parametrize(
+        "dataset_fixture, expected",
+        [
+            (
+                "ddataset",
+                {
+                    "Hill": (0.1602, 16.152),
+                    "Gamma": (0.08636, 15.969),
+                    "Logistic": (0.1173, 17.913),
+                    "LogLogistic": (0.09902, 15.514),
+                    "LogProbit": (0.1107, 19.944),
+                    "Multistage 2": (0.004144, 14.173),
+                    "Probit": (0.2603, 17.035),
+                    "Quantal Linear": (0.09259, 12.192),
+                    "Weibull": (0.06934, 16.285),
+                },
+            ),
+            (
+                "ddataset2",
+                {
+                    "Hill": (0.007862, 69.544),
+                    "Gamma": (0.001541, 61.146),
+                    "Logistic": (0.09533, 67.209),
+                    "LogLogistic": (0.01447, 68.983),
+                    "LogProbit": (0.04131, 70.970),
+                    "Multistage 2": (5.141e-5, 45.055),
+                    "Probit": (0.7758, 65.577),
+                    "Quantal Linear": (1.035e-14, 17.946),
+                    "Weibull": (0.06364, 64.191),
+                },
+            ),
+        ],
+    )
+    def test_dichotomous_ma_component_results(self, dataset_fixture, expected, request):
+        session = pybmds.Session(dataset=request.getfixturevalue(dataset_fixture))
+        session.add_default_bayesian_models(prior_class=PriorClass.bayesian)
+        session.execute()
+
+        ma = session.model_average
+        assert sorted(model.name() for model in ma.models) == sorted(expected)
+        assert ma.results.posteriors.sum() == pytest.approx(1.0)
+
+        for model, posterior, component in zip(
+            ma.models, ma.results.posteriors, ma.structs.result.models, strict=True
+        ):
+            name = model.name()
+            expected_posterior, expected_bmd = expected[name]
+            assert posterior == pytest.approx(expected_posterior, rel=0.005, abs=0), name
+            assert component.bmd == pytest.approx(expected_bmd, abs=0.005), name
+
     def test_prior_weights(self, ddataset2):
         # default; equal weights
         session = pybmds.Session(dataset=ddataset2)

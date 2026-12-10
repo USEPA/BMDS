@@ -284,7 +284,7 @@ def dose_litter_response_plot(session: Session) -> Figure:
     for ax, dose in zip(fig.get_axes(), unique_doses, strict=True):
         dose_data = plot_data[plot_data.dose == dose]
         for model in models:
-            model_data = dose_data.query(f"model_name == '{model}'")
+            model_data = dose_data.loc[dose_data["model_name"] == model]
             color = model_colors[model]
             ax.errorbar(
                 model_data.litter_final,

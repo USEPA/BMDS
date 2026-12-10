@@ -14,6 +14,7 @@
 #include <limits>
 #include <nlopt.hpp>
 #include <set>
+#include <stdexcept>
 
 #include "analysis_of_deviance.h"
 #include "bmds_helper.h"
@@ -5688,8 +5689,6 @@ double calcLoudBMD(
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       bmd = model.bmd_hybrid_extra(theta, bmr, isIncreasing, tailProb);
       break;
-      //       case CONTINUOUS_BMD_HYBRID_ADDED:
-      //	   break;
     default:
       std::cout << "Incorrect BMDtype for calcLoudBMD" << std::endl;
       break;
@@ -5724,8 +5723,6 @@ double calcLoudBMD(
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       bmd = model.bmd_hybrid_extra(theta, bmr, isIncreasing, tailProb);
       break;
-      //       case CONTINUOUS_BMD_HYBRID_ADDED:
-      //	   break;
     default:
       std::cout << "Incorrect BMDtype for calcLoudBMD" << std::endl;
       break;
@@ -5812,10 +5809,29 @@ Eigen::MatrixXd expandLoudPrior(std::vector<double> flatPrior, int priorCols) {
   return prior;
 }
 
+static void validateLoudSamplingSettings(int samples, int burnin, int chains) {
+  if (samples < 1000) {
+    throw std::invalid_argument("LOUD requires at least 1000 iterations per chain.");
+  }
+  if (burnin < 100 || burnin > 20000) {
+    throw std::invalid_argument("LOUD burnin must be between 100 and 20000.");
+  }
+  if (chains < 1 || chains > 4) {
+    throw std::invalid_argument("LOUD requires between 1 and 4 chains.");
+  }
+  if (1LL * samples * chains > 100000) {
+    throw std::invalid_argument("LOUD total samples across all chains cannot exceed 100000.");
+  }
+  if (5LL * burnin > samples) {
+    throw std::invalid_argument("LOUD burnin cannot exceed 20% of samples per chain.");
+  }
+}
+
 // entry point for Loud methods
 void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
+  validateLoudSamplingSettings(pyMA->pyDA.samples, pyMA->pyDA.burnin, pyMA->pyDA.chains);
   Eigen::VectorXd D1 =
       Eigen::Map<Eigen::VectorXd>(pyMA->pyDA.doses.data(), pyMA->pyDA.doses.size());
   Eigen::VectorXd N =
@@ -6186,6 +6202,7 @@ void calcLoudPosteriors(
 void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_continuousMA_analysis *pyMA, struct python_continuousMA_result *pyRes
 ) {
+  validateLoudSamplingSettings(pyMA->pyCA.samples, pyMA->pyCA.burnin, pyMA->pyCA.chains);
   // validate models and dist types
   if (pyMA->models.size() != pyMA->loud_dist_type.size()) {
     std::cout

@@ -157,9 +157,12 @@ void runDichoLoudAnalysis() {
   double alpha = 0.05;
   int weightOption = 3;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
 
-  int iter = 5;
-  int burnin = 2;
-  int chains = 1;
+  //int iter = 1000;
+  //int burnin = 100;
+  //int chains = 1;
+  int iter = 20000;
+  int burnin = 4000;
+  int chains = 4;
   long seed = 0;
 
   struct python_dichotomousMA_analysis ma_info;
@@ -171,9 +174,9 @@ void runDichoLoudAnalysis() {
 
   pythonBMDSLoud(&ma_info, &ma_res);
 
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 67.0993, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 64.7362, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 67.3244, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 68.1009, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 60.3179, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 76.1664, 1e-4));
 }
 
 void runContLoudAnalysis() {
@@ -209,7 +212,7 @@ void runContLoudAnalysis() {
   int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
                       // hybrid_added   from src/include/cmodeldefs.h
   int iter = 20000;
-  int burnin = 5000;
+  int burnin = 4000;
   int chains = 4;
   long seed = 123456;
 
@@ -220,10 +223,10 @@ void runContLoudAnalysis() {
     isIncreasing, detectAdvDir, D, Y, N, SD, &ma_info, &ma_res);
 
   pythonBMDSLoud(&ma_info, &ma_res);
-
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 38.0972, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.6545, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.4196, 1e-4));
+  
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 38.0748, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.4102, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.3116, 1e-4));
 }
 
 
@@ -1049,7 +1052,7 @@ void createContAnalysisStructs(
 
   anal->alpha = alpha;
   anal->BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 =
-                              // hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                              // hybrid_extra. See src/include/cmodeldefs.h.
   anal->BMR = BMRF;
   anal->samples = 0;  // num MCMC samples
   anal->tail_prob = 0.01;
