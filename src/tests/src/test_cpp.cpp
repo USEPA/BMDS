@@ -1302,6 +1302,9 @@ void runPythonDichoAnalysis() {
   res.model = anal.model;
   res.dist_numE = 200;
   res.nparms = anal.parms;
+  res.parms.assign(res.nparms, BMDS_MISSING);
+  res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
 
   pythonBMDSDicho(&anal, &res);
 
@@ -2010,6 +2013,7 @@ void runPythonDichoMA() {
   ma_info.modelPriors = modelPriors;
   ma_info.nmodels = numModels;
   ma_info.pyDA = anal;
+  ma_info.nparms = numParms;
 
   std::vector<python_dichotomous_model_result> res(numModels);
   int dist_numE = 200;
@@ -2168,7 +2172,7 @@ void runPythonDichoLoud() {
 
   for (int i = 0; i < nmodels; i++) {
     int prSize = ma_info.priors[i].size();
-    numParms.push_back(prSize / prCols);
+    numParms.push_back(prSize / prCols - 1);
   }
 
   ma_info.actual_parms = numParms;
@@ -2222,14 +2226,15 @@ void runPythonContLoud() {
 
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
-  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
-  int iter = 1000;
-  int burnin = 100;
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
+                      // hybrid_added   from src/include/cmodeldefs.h
+  int iter = 20000;
+  int burnin = 5000;
   int chains = 4;
-  long seed = 0;
+  long seed = 123456;
 
   int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
-  int priorCols = 5;
+  int prCols = 5;
 
   // define models to run
   //  hill = 6,
@@ -2363,7 +2368,7 @@ void runPythonContLoud() {
   //    anal.isIncreasing = isIncreasing;
   //  }
 
-  //  anal.alpha = alpha;
+  anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra,
                              // 6 = hybrid_extra. See src/include/cmodeldefs.h.
   anal.BMR = BMRF;
@@ -2399,15 +2404,23 @@ void runPythonContLoud() {
   ma_info.prior_cols = std::vector<int>(nmodels, 5);
   ma_info.seed = seed;
 
-  std::vector<python_continuous_model_result> res(nmodels);
-  //  for (int i = 0; i < models.size(); i++) {
-  //    res[i].model = models[i];
-  //    res[i].dist = dists[i];
-  //  }
-  std::vector<std::vector<double>> parms;
+  ma_info.priors = createDefaultPriors(&ma_info);
+
+  std::vector<int> numParms;
   for (int i = 0; i < nmodels; i++) {
-    std::vector<double> newParms;
-    res[i].parms = newParms;
+    int prSize = ma_info.priors[i].size();
+    numParms.push_back(prSize / prCols);
+  }
+
+  ma_info.actual_parms = numParms;
+
+  std::vector<python_continuous_model_result> res(nmodels);
+  for (int i = 0; i < nmodels; i++) {
+    res[i].model = models[i];
+    res[i].dist = dists[i];
+    res[i].nparms = numParms[i];
+    res[i].parms.assign(res[i].nparms, BMDS_MISSING);
+    res[i].cov.assign(res[i].nparms * res[i].nparms, BMDS_MISSING);
   }
 
   struct BMDSMA_results bmdsRes;
@@ -2425,7 +2438,6 @@ void runPythonContLoud() {
   ma_res.models = res;
   ma_res.bmdsRes = bmdsRes;
 
-  ma_info.priors = createDefaultPriors(&ma_info);
   pythonBMDSLoud(&ma_info, &ma_res);
 
   printBmdsStruct(&ma_res);
@@ -4292,6 +4304,9 @@ void runPythonContAnalysis() {
   res.model = anal.model;
   res.nparms = anal.parms;
   res.dist_numE = 100;
+  res.parms.assign(res.nparms, BMDS_MISSING);
+  res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
 
   struct BMDS_results BMDSres;
   // set all parms as unbounded initially

@@ -88,7 +88,7 @@ double cwilcox(int k, int m, int n) {
 
   // free w
   // if (m > WILCOX_MAX || n > WILCOX_MAX) w_free(m, n);
-  w_free(m, n);
+  w_free(allocated_m, allocated_n);
 
   return ret;
 }
