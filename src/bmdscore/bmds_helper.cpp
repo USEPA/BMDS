@@ -5984,16 +5984,15 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     // need to rescale for BMDS form
     scale_dichoParms(pyMA->models[i], retParms);
 
-    // res.nparms = parmVec.size();
     std::vector<double> retParms2(retParms.data(), retParms.data() + retParms.size());
-    std::copy(retParms2.begin(), retParms2.end(), res.parms);
+
+    pyRes->models[i].parms = retParms2;
 
     // model and parms must be added
     anal.model = pyMA->models[i];
     anal.parms = pyMA->actual_parms[i];
     
     // need to resize parms and cov vectors to match res.parms
-    pyRes->models[i].parms.assign(res.nparms, BMDS_MISSING);
     pyRes->models[i].cov.assign(res.nparms*res.nparms, BMDS_MISSING);
 
     convertFromPythonDichoRes(&res, &pyRes->models[i]);
