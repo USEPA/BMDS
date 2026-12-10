@@ -20,6 +20,18 @@ class TestContinuousMa:
         assert BmdModelAveragingContinuous.get_model_settings(None, defaults) is defaults
         assert BmdModelAveragingContinuous.get_model_settings(None, {"alpha": 0.1}).alpha == 0.1
 
+    def test_loud_model_average_rejects_unsupported_bmr_on_any_model(self, cdataset3):
+        session = pybmds.Session(dataset=cdataset3)
+        settings = {"priors": PriorClass.bayesian_loud, "disttype": DistType.normal}
+        session.add_model(pybmds.Models.Power, settings)
+        session.add_model(pybmds.Models.Hill, settings)
+        session.add_model_averaging()
+
+        session.model_average.models[1].settings.bmr_type = pybmds.ContinuousRiskType.HybridExtra
+
+        with pytest.raises(ValueError, match="Standard Deviation or Relative Deviation"):
+            session.execute()
+
     def test_mixed_distribution_waic_is_model_order_invariant(self):
         dataset = pybmds.ContinuousDataset(
             doses=[0, 50, 100, 200, 400],
@@ -161,13 +173,18 @@ class TestContinuousMa:
 
         bmd_by_model = {model.name(): model.results.bmd for model in session.model_average.models}
 
-        assert bmd_by_model["Power (CV)"] < 25
-        assert bmd_by_model["Power (NCV)"] < 25
-        assert bmd_by_model["Hill (CV)"] < 60
-        assert bmd_by_model["Hill (NCV)"] < 25
-        assert bmd_by_model["Exponential 3 (CV)"] < 60
-        assert bmd_by_model["Exponential 3 (NCV)"] < 60
-        assert bmd_by_model["Exponential 3 (Lognormal)"] < 60
+        assert bmd_by_model == pytest.approx(
+            {
+                "Power (CV)": 6.910009,
+                "Power (NCV)": 4.388510,
+                "Hill (CV)": 35.358009,
+                "Hill (NCV)": 6.618328,
+                "Exponential 3 (CV)": 4.931707,
+                "Exponential 3 (NCV)": 6.797571,
+                "Exponential 3 (Lognormal)": 5.400804,
+            },
+            abs=0.005,
+        )
 
     def test_decreasing_lognormal_standard_deviation_uses_decreasing_side_delta(self):
         dataset = pybmds.ContinuousDataset(
@@ -191,7 +208,7 @@ class TestContinuousMa:
 
         result = model.execute()
 
-        assert result.bmd < 75
+        assert result.bmd == pytest.approx(31.530069, abs=0.005)
 
     def test_prior_weights(self, cdataset3):
         # default; equal weights

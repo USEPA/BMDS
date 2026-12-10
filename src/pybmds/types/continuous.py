@@ -3,7 +3,7 @@ from enum import IntEnum
 from typing import Annotated, NamedTuple, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .. import bmdscore, constants
 from ..constants import BMDS_BLANK_VALUE, BOOL_YES_NO, ContinuousModelChoices, Dtype
@@ -77,6 +77,20 @@ class ContinuousModelSettings(LoudModelSettings):
     loud_priors_tbl: str | None = None
     count_all_parameters_on_boundary: bool = False
     verbose_name: str | None = None
+
+    @model_validator(mode="after")
+    def validate_loud_bmr_type(self) -> Self:
+        prior_class = (
+            self.priors.prior_class if isinstance(self.priors, ModelPriors) else self.priors
+        )
+        if prior_class is PriorClass.bayesian_loud and self.bmr_type not in (
+            ContinuousRiskType.StandardDeviation,
+            ContinuousRiskType.RelativeDeviation,
+        ):
+            raise ValueError(
+                "Continuous Bayesian LOUD models require a Standard Deviation or Relative Deviation BMR."
+            )
+        return self
 
     @property
     def bmr_text(self) -> str:
