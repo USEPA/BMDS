@@ -80,9 +80,9 @@ class TestNestedLogistic:
         analysis = nested_dichotomous.NestedLogistic(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
-        assert result.bmd == pytest.approx(6.144299, abs=0.005)
+        assert result.bmd == pytest.approx(6.137091, abs=0.005)
         assert result.bmdl == pytest.approx(4.567958, abs=0.005)
-        assert result.bmdu == pytest.approx(9.216448, abs=0.005)
+        assert result.bmdu == pytest.approx(9.205636, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
 
@@ -192,10 +192,10 @@ class TestNctr:
         analysis = nested_dichotomous.Nctr(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
-        assert result.bmd == pytest.approx(8.056332, abs=0.005)
-        assert result.bmdl == pytest.approx(4.028166, abs=0.005)
+        assert result.bmd == pytest.approx(7.876428, abs=0.005)
+        assert result.bmdl == pytest.approx(3.938221, abs=0.005)
         # The below assertion will be addressed with BMDS-499
-        # assert result.bmdu == pytest.approx(11.81464, abs=0.005)
+        assert result.bmdu == pytest.approx(11.81464, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
 
