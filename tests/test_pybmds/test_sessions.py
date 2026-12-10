@@ -7,6 +7,7 @@ import pytest
 
 import pybmds
 from pybmds.constants import BMDS_BLANK_VALUE, DistType, Models, PriorClass
+from pybmds.reporting.styling import Report, write_bayesian_table
 
 
 def assert_strict_json(payload):
@@ -168,6 +169,8 @@ class TestSession:
         results = average.results
         assert [model.name() for model in average.models] == list(expected_weights)
         assert all(model.bmdsRes.validResult for model in average.structs.result.models)
+        n_models = len(average.models)
+        np.testing.assert_allclose(results.priors, np.full(n_models, 1 / n_models))
 
         np.testing.assert_allclose(
             [results.bmdl, results.bmd, results.bmdu], expected_bmds, rtol=bmd_rtol, atol=0
@@ -229,6 +232,112 @@ class TestSession:
 
         with pytest.raises(ValueError, match="same prior_class|requires all models"):
             session.add_model_averaging()
+
+    @pytest.mark.parametrize("continuous", [True, False], ids=["continuous", "dichotomous"])
+    @pytest.mark.parametrize("option", ["waic", "bridge", "average"])
+    def test_loud_model_prior_weighting(self, continuous, option):
+        if continuous:
+            dataset = pybmds.ContinuousDataset(
+                doses=[0, 50, 100, 200, 400],
+                ns=[200] * 5,
+                means=[5.26, 5.56, 6.13, 8.24, 11.23],
+                stdevs=[2.23, 2.37, 2.45, 2.64, 2.99],
+            )
+            models = [Models.Power, Models.ExponentialM3]
+        else:
+            dataset = pybmds.DichotomousDataset(
+                doses=[0, 0.25, 0.5, 0.75, 1],
+                ns=[20] * 5,
+                incidences=[0, 3, 10, 15, 19],
+            )
+            models = [Models.Probit, Models.Logistic]
+
+        session = pybmds.Session(dataset)
+        settings = dict(priors=PriorClass.bayesian_loud, samples=1000, burnin=100, seed=421)
+        if continuous:
+            settings.update(disttype=DistType.normal, bmr=1)
+        for model in models:
+            session.add_model(model, settings)
+
+        def execute(priors):
+            session.add_model_averaging(weights=priors, weight_option=option)
+            session.execute()
+            return session.model_average
+
+        def expected_component(scores, priors):
+            scores = np.asarray(scores)
+            assert np.isfinite(scores).all()
+            assert (scores != BMDS_BLANK_VALUE).all()
+            weights = np.exp(scores - scores.max()) * priors
+            return weights / weights.sum()
+
+        for priors in (None, np.array([0.8, 0.2])):
+            average = execute(priors)
+            expected_priors = np.full(2, 0.5) if priors is None else priors
+            np.testing.assert_allclose(session.ma_weights, expected_priors)
+            model_order = [session.models.index(model) for model in average.models]
+            np.testing.assert_allclose(average.results.priors, expected_priors[model_order])
+            report = Report.build_default()
+            write_bayesian_table(report, session)
+            prior_cells = report.document.tables[0].columns[1].cells[1:3]
+            assert [cell.text for cell in prior_cells] == [str(prior) for prior in expected_priors]
+            score_components = []
+            if option in ("waic", "average"):
+                score_components.append(average.results.model_waics)
+            if option in ("bridge", "average"):
+                factors = [
+                    model.combinedLoudRes.int_factor for model in average.structs.result.models
+                ]
+                score_components.append(factors)
+                if not continuous:
+                    assert average.results.model_int_factors == factors
+            else:
+                assert all(
+                    model.combinedLoudRes.int_factor == BMDS_BLANK_VALUE
+                    for model in average.structs.result.models
+                )
+                if not continuous:
+                    assert average.results.model_int_factors == []
+            expected = np.mean(
+                [expected_component(scores, average.results.priors) for scores in score_components],
+                axis=0,
+            )
+            np.testing.assert_allclose(average.results.posteriors, expected)
+            np.testing.assert_array_equal(
+                average.results.posteriors, average.structs.result.post_probs
+            )
+            if priors is not None:
+                # Bridge scores vary between runs, so compare both priors on the same scores.
+                equal_prior_weights = np.mean(
+                    [expected_component(scores, np.full(2, 0.5)) for scores in score_components],
+                    axis=0,
+                )
+                assert not np.allclose(average.results.posteriors, equal_prior_weights)
+
+        for selected_session_index in range(2):
+            average = execute(np.eye(2)[selected_session_index])
+            selected = average.models.index(session.models[selected_session_index])
+            expected = np.zeros(2)
+            expected[selected] = 1
+            np.testing.assert_array_equal(average.results.priors, expected)
+            np.testing.assert_array_equal(average.results.posteriors, expected)
+            np.testing.assert_array_equal(average.structs.result.post_probs, expected)
+            component = average.structs.result.models[selected]
+            np.testing.assert_array_equal(
+                average.structs.result.bmd_dist, component.combinedLoudRes.BMD
+            )
+            assert (average.results.bmdl, average.results.bmd, average.results.bmdu) == (
+                component.bmdsRes.BMDL,
+                component.bmdsRes.BMD,
+                component.bmdsRes.BMDU,
+            )
+
+        restored = pybmds.Session.from_serialized(session.to_dict(include_loud_draws=False))
+        assert restored.weight_option == session.weight_option
+        np.testing.assert_array_equal(restored.ma_weights, session.ma_weights)
+        np.testing.assert_array_equal(
+            restored.model_average.results.posteriors, session.model_average.results.posteriors
+        )
 
     def test_dichotomous_loud_settings_table_includes_modeling_type_and_weight_option(
         self, ddataset2, monkeypatch

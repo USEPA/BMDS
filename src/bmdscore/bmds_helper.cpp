@@ -6033,7 +6033,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   }
 
   calcLoudPosteriors(
-      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption, isValid
+      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption,
+      isValid, pyMA->modelPriors
   );
 
   // unscale bmd and parms
@@ -6111,12 +6112,29 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   clean_dicho_MA_results(pyRes);
 }
 
-void calcLoudWeights(std::vector<double> &weights, std::vector<bool> &isValid) {
+void calcLoudWeights(
+    std::vector<double> &weights, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
+) {
+  if (!modelPriors.empty() && modelPriors.size() != weights.size()) {
+    throw std::invalid_argument("LOUD model priors must match the number of models.");
+  }
   std::vector<bool> usable(weights.size(), false);
   double max_weight = -DBL_MAX;
 
   for (int i = 0; i < weights.size(); i++) {
     usable[i] = isValid[i] && std::isfinite(weights[i]) && weights[i] != BMDS_MISSING;
+    if (!modelPriors.empty()) {
+      const double prior = modelPriors[i];
+      if (!std::isfinite(prior) || prior < 0.0) {
+        throw std::invalid_argument("LOUD model priors must be finite and nonnegative.");
+      }
+      usable[i] = usable[i] && prior > 0.0;
+      if (usable[i]) {
+        // Apply the prior before normalizing the log-scale scores.
+        weights[i] += std::log(prior);
+      }
+    }
     if (usable[i] && weights[i] > max_weight) {
       max_weight = weights[i];
     }
@@ -6144,16 +6162,17 @@ void calcLoudWeights(std::vector<double> &weights, std::vector<bool> &isValid) {
 
 void calcLoudPosteriors(
     std::vector<double> &waic, std::vector<double> &int_factor,
-    std::vector<double> &posterior_probs, int weightOption, std::vector<bool> &isValid
+    std::vector<double> &posterior_probs, int weightOption, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
 ) {
   // waic calcs
   if (weightOption != 2) {
-    calcLoudWeights(waic, isValid);
+    calcLoudWeights(waic, isValid, modelPriors);
   }
 
   // int_factor calcs
   if (weightOption != 1) {
-    calcLoudWeights(int_factor, isValid);
+    calcLoudWeights(int_factor, isValid, modelPriors);
   }
 
   switch (weightOption) {
@@ -6749,7 +6768,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     posterior_probs_int_factor.push_back(pyRes->models[i].combinedLoudRes.int_factor);
   }
   calcLoudPosteriors(
-      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption, isValid
+      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption,
+      isValid, pyMA->modelPriors
   );
 
   // unscale bmd and parms, etc

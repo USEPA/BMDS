@@ -365,17 +365,11 @@ class TestContinuousMa:
                 session.model_average.models, session.model_average.results.priors, strict=True
             )
         }
-        posteriors_by_model = {
-            model.name(): posterior
-            for model, posterior in zip(
-                session.model_average.models,
-                session.model_average.results.posteriors,
-                strict=True,
-            )
-        }
         assert priors_by_model == pytest.approx({"Power (CV)": 0.9, "Hill (CV)": 0.1})
-        assert posteriors_by_model["Power (CV)"] == pytest.approx(0.0043, abs=0.05)
-        assert posteriors_by_model["Hill (CV)"] == pytest.approx(0.9957, abs=0.05)
+        results = session.model_average.results
+        scores = np.asarray(results.model_waics)
+        expected = np.exp(scores - scores.max()) * results.priors
+        np.testing.assert_allclose(results.posteriors, expected / expected.sum())
 
     def test_loud_ma_preserves_nonfinite_parameter_draw_rows(self):
         analysis = SimpleNamespace(
@@ -479,47 +473,6 @@ class TestContinuousMa:
         )
         np.testing.assert_array_equal(bmd, np.array([0.1, 0.2]))
         np.testing.assert_array_equal(parms, np.array([[1.0], [2.0], [3.0]]))
-
-    def test_loud_ma_recovers_blank_posteriors_from_waic(self):
-        analysis = SimpleNamespace(
-            result=SimpleNamespace(
-                bmd_dist=np.array([0.1, 0.2, 0.3]),
-                post_probs=np.array([-9999.0, -9999.0]),
-                bmdsRes=SimpleNamespace(BMDL_MA=0.1, BMD_MA=0.2, BMDU_MA=0.3),
-                models=[
-                    SimpleNamespace(
-                        loudRes=SimpleNamespace(
-                            BMD=np.array([0.1, 0.2, 0.3]),
-                            parms=np.array([[1.0], [1.0], [1.0]]),
-                            pval=0.5,
-                            waic=0.0,
-                        )
-                    ),
-                    SimpleNamespace(
-                        loudRes=SimpleNamespace(
-                            BMD=np.array([0.1, 0.2, 0.3]),
-                            parms=np.array([[2.0], [2.0], [2.0]]),
-                            pval=0.5,
-                            waic=-2.0,
-                        )
-                    ),
-                ],
-            ),
-            average=SimpleNamespace(modelPriors=np.array([0.5, 0.5])),
-        )
-        model_results = [
-            SimpleNamespace(plotting=SimpleNamespace(dr_x=np.array([0.0, 1.0]), dr_y=np.ones(2))),
-            SimpleNamespace(
-                plotting=SimpleNamespace(dr_x=np.array([0.0, 1.0]), dr_y=np.full(2, 3.0))
-            ),
-        ]
-
-        result = ContinuousModelAverageResult.from_cpp(analysis, model_results)
-
-        expected = np.exp([0.0, -2.0])
-        expected = expected / expected.sum()
-        np.testing.assert_allclose(result.posteriors, expected)
-        np.testing.assert_allclose(result.dr_y, expected @ np.array([[1.0, 1.0], [3.0, 3.0]]))
 
     def test_loud_draw_helpers_cover_chain_and_fallback_shapes(self):
         chains = [

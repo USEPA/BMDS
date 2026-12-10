@@ -893,11 +893,15 @@ double getQVals(
     int datatype
 );
 
-void calcLoudWeights(std::vector<double> &weights, std::vector<bool> &isValid);
+void calcLoudWeights(
+    std::vector<double> &weights, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
+);
 
 void calcLoudPosteriors(
     std::vector<double> &waic, std::vector<double> &int_factor,
-    std::vector<double> &posterior_probs, int weightOption, std::vector<bool> &isValid
+    std::vector<double> &posterior_probs, int weightOption, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
 );
 
 struct fitInput createFitInput(
