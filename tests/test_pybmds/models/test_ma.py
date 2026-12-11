@@ -479,33 +479,6 @@ class TestDichotomousMa:
         np.testing.assert_array_equal(bmd, np.array([0.1, 0.2]))
         np.testing.assert_array_equal(parms, np.array([[1.0], [2.0], [3.0]]))
 
-        np.testing.assert_array_equal(
-            DichotomousModelAverageResult._loud_weights([np.nan, -9999.0]),
-            np.array([-9999.0, -9999.0]),
-        )
-        np.testing.assert_array_equal(
-            DichotomousModelAverageResult._loud_weights([1000.0, np.inf]),
-            np.array([1.0, 0.0]),
-        )
-
-        existing = np.array([0.25, 0.75])
-        np.testing.assert_array_equal(
-            DichotomousModelAverageResult._loud_posteriors(existing, 1, [1.0, 2.0], [3.0, 4.0]),
-            existing,
-        )
-        assert (
-            DichotomousModelAverageResult._loud_posteriors(
-                np.array([np.nan, np.nan]), 2, [1.0, 2.0], [3.0, 4.0]
-            )[1]
-            > 0
-        )
-        assert np.all(
-            DichotomousModelAverageResult._loud_posteriors(
-                np.array([np.nan, np.nan]), 3, [np.nan, -9999.0], [np.nan, -9999.0]
-            )
-            == -9999.0
-        )
-
     def test_loud_draw_helpers_cover_chain_and_fallback_shapes(self):
         chains = [
             SimpleNamespace(BMD=np.array([1.0, 2.0]), parms=np.array([1.0, 2.0, 3.0, 4.0])),

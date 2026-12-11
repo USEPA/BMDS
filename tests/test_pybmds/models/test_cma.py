@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import pybmds
-from pybmds.constants import DistType, PriorClass
+from pybmds.constants import BMDS_BLANK_VALUE, DistType, PriorClass
 from pybmds.models import continuous
 from pybmds.models.cma import BmdModelAveragingContinuous
 from pybmds.types.cma import ContinuousModelAverage, ContinuousModelAverageResult
@@ -14,11 +14,83 @@ from pybmds.types.continuous import ContinuousModelSettings
 
 ## TO DO - to change when we have actual results from models
 class TestContinuousMa:
+    @pytest.fixture
+    def bridge_session(self):
+        dataset = pybmds.ContinuousDataset(
+            doses=[0, 50, 100, 200, 400],
+            ns=[200] * 5,
+            means=[5.26, 5.56, 6.13, 8.24, 11.23],
+            stdevs=[2.23, 2.37, 2.45, 2.64, 2.99],
+        )
+        return pybmds.Session(dataset=dataset)
+
+    @pytest.mark.parametrize(
+        ("models", "bmr", "expect_weights"),
+        [
+            ([pybmds.Models.Power, pybmds.Models.ExponentialM3], 1, True),
+            ([pybmds.Models.Hill, pybmds.Models.ExponentialM5], 1000, False),
+        ],
+        ids=["large-groups", "no-usable-models"],
+    )
+    def test_bridge_weights_required_for_mixture(self, bridge_session, models, bmr, expect_weights):
+        for model in models:
+            bridge_session.add_model(
+                model,
+                {
+                    "disttype": DistType.normal,
+                    "priors": PriorClass.bayesian_loud,
+                    "n_chains": 1,
+                    "samples": 1000,
+                    "burnin": 100,
+                    "seed": 421,
+                    "bmr": bmr,
+                },
+            )
+        bridge_session.add_model_averaging(weight_option="bridge")
+        average = bridge_session.model_average
+
+        if expect_weights:
+            bridge_session.execute()
+            native = average.structs.result
+            assert all(model.bmdsRes.validResult for model in native.models)
+            factors = np.array([model.combinedLoudRes.int_factor for model in native.models])
+            assert np.isfinite(factors).all()
+            assert (factors != BMDS_BLANK_VALUE).all()
+            weights = average.results.posteriors
+            assert np.isfinite(weights).all()
+            assert (weights > 0).all()
+            assert weights.sum() == pytest.approx(1.0)
+            expected = np.exp(factors - factors.max())
+            np.testing.assert_allclose(weights, expected / expected.sum())
+            assert np.isfinite(average.results.bmd) and average.results.bmd > 0
+        else:
+            with pytest.raises(
+                RuntimeError, match="could not compute valid normalized Bridge weights"
+            ):
+                bridge_session.execute()
+            native = average.structs.result
+            assert all(not model.bmdsRes.validResult for model in native.models)
+            assert native.bmdsRes.BMD_MA == BMDS_BLANK_VALUE
+            assert native.bmd_dist == []
+            assert average.results is None
+
     def test_model_settings_accept_defaults_instances_and_dicts(self):
         defaults = BmdModelAveragingContinuous.get_model_settings(None, None)
         assert isinstance(defaults, ContinuousModelSettings)
         assert BmdModelAveragingContinuous.get_model_settings(None, defaults) is defaults
         assert BmdModelAveragingContinuous.get_model_settings(None, {"alpha": 0.1}).alpha == 0.1
+
+    def test_loud_model_average_rejects_unsupported_bmr_on_any_model(self, cdataset3):
+        session = pybmds.Session(dataset=cdataset3)
+        settings = {"priors": PriorClass.bayesian_loud, "disttype": DistType.normal}
+        session.add_model(pybmds.Models.Power, settings)
+        session.add_model(pybmds.Models.Hill, settings)
+        session.add_model_averaging()
+
+        session.model_average.models[1].settings.bmr_type = pybmds.ContinuousRiskType.HybridExtra
+
+        with pytest.raises(ValueError, match="Standard Deviation or Relative Deviation"):
+            session.execute()
 
     def test_mixed_distribution_waic_is_model_order_invariant(self):
         dataset = pybmds.ContinuousDataset(
@@ -88,6 +160,54 @@ class TestContinuousMa:
         assert structs.analysis.Y == cidataset.responses
         assert structs.analysis.sd == []
         assert structs.analysis.n_group == []
+
+    def test_continuous_individual_loud_power_is_independent_of_row_order(self):
+        doses = np.repeat([0, 5, 10, 20], 5)
+        responses = np.repeat([10, 12, 16, 27], 5) + np.tile([-0.8, -0.4, 0.1, 0.3, 0.9], 4)
+        grouped = np.arange(20)
+        interleaved = grouped.reshape(4, 5).T.ravel()
+        shuffled = np.random.default_rng(92).permutation(20)
+        estimates = []
+        for order in (grouped, interleaved, shuffled):
+            dataset = pybmds.ContinuousIndividualDataset(
+                doses=doses[order].tolist(), responses=responses[order].tolist()
+            )
+            model = continuous.Power(
+                dataset,
+                {
+                    "priors": PriorClass.bayesian_loud,
+                    "disttype": DistType.normal,
+                    "n_chains": 1,
+                    "samples": 1000,
+                    "burnin": 100,
+                    "seed": 421,
+                },
+            )
+            result = model.execute()
+            assert np.isfinite(result.bmd) and result.bmd > 0
+            estimates.append(result.bmd)
+
+        # With a fixed seed, allow 0.005 relative and absolute numerical error in the BMD.
+        np.testing.assert_allclose(estimates[1:], estimates[0], rtol=0.005, atol=0.005)
+
+    def test_continuous_individual_loud_rejects_nonfinite_initial_posterior(self, cidataset):
+        model = continuous.Power(
+            cidataset,
+            {
+                "priors": PriorClass.bayesian_loud,
+                "disttype": DistType.normal,
+                "n_chains": 1,
+                "samples": 1000,
+                "burnin": 100,
+                "seed": 421,
+            },
+        )
+        model.settings.priors.update("m0", scale=0)
+
+        with pytest.raises(
+            RuntimeError, match="Non-finite posterior in initial LOUD slice sampler"
+        ):
+            model.execute()
 
     def test_loud_mcmc_settings_are_staged_for_continuous_ma(self, cdataset3):
         session = pybmds.Session(dataset=cdataset3)
@@ -161,13 +281,18 @@ class TestContinuousMa:
 
         bmd_by_model = {model.name(): model.results.bmd for model in session.model_average.models}
 
-        assert bmd_by_model["Power (CV)"] < 25
-        assert bmd_by_model["Power (NCV)"] < 25
-        assert bmd_by_model["Hill (CV)"] < 60
-        assert bmd_by_model["Hill (NCV)"] < 25
-        assert bmd_by_model["Exponential 3 (CV)"] < 60
-        assert bmd_by_model["Exponential 3 (NCV)"] < 60
-        assert bmd_by_model["Exponential 3 (Lognormal)"] < 60
+        assert bmd_by_model == pytest.approx(
+            {
+                "Power (CV)": 6.910009,
+                "Power (NCV)": 4.388510,
+                "Hill (CV)": 35.358009,
+                "Hill (NCV)": 6.618328,
+                "Exponential 3 (CV)": 4.931707,
+                "Exponential 3 (NCV)": 6.797571,
+                "Exponential 3 (Lognormal)": 5.400804,
+            },
+            abs=0.005,
+        )
 
     def test_decreasing_lognormal_standard_deviation_uses_decreasing_side_delta(self):
         dataset = pybmds.ContinuousDataset(
@@ -191,7 +316,7 @@ class TestContinuousMa:
 
         result = model.execute()
 
-        assert result.bmd < 75
+        assert result.bmd == pytest.approx(31.530069, abs=0.005)
 
     def test_prior_weights(self, cdataset3):
         # default; equal weights
@@ -240,17 +365,11 @@ class TestContinuousMa:
                 session.model_average.models, session.model_average.results.priors, strict=True
             )
         }
-        posteriors_by_model = {
-            model.name(): posterior
-            for model, posterior in zip(
-                session.model_average.models,
-                session.model_average.results.posteriors,
-                strict=True,
-            )
-        }
         assert priors_by_model == pytest.approx({"Power (CV)": 0.9, "Hill (CV)": 0.1})
-        assert posteriors_by_model["Power (CV)"] == pytest.approx(0.0043, abs=0.05)
-        assert posteriors_by_model["Hill (CV)"] == pytest.approx(0.9957, abs=0.05)
+        results = session.model_average.results
+        scores = np.asarray(results.model_waics)
+        expected = np.exp(scores - scores.max()) * results.priors
+        np.testing.assert_allclose(results.posteriors, expected / expected.sum())
 
     def test_loud_ma_preserves_nonfinite_parameter_draw_rows(self):
         analysis = SimpleNamespace(
@@ -354,47 +473,6 @@ class TestContinuousMa:
         )
         np.testing.assert_array_equal(bmd, np.array([0.1, 0.2]))
         np.testing.assert_array_equal(parms, np.array([[1.0], [2.0], [3.0]]))
-
-    def test_loud_ma_recovers_blank_posteriors_from_waic(self):
-        analysis = SimpleNamespace(
-            result=SimpleNamespace(
-                bmd_dist=np.array([0.1, 0.2, 0.3]),
-                post_probs=np.array([-9999.0, -9999.0]),
-                bmdsRes=SimpleNamespace(BMDL_MA=0.1, BMD_MA=0.2, BMDU_MA=0.3),
-                models=[
-                    SimpleNamespace(
-                        loudRes=SimpleNamespace(
-                            BMD=np.array([0.1, 0.2, 0.3]),
-                            parms=np.array([[1.0], [1.0], [1.0]]),
-                            pval=0.5,
-                            waic=0.0,
-                        )
-                    ),
-                    SimpleNamespace(
-                        loudRes=SimpleNamespace(
-                            BMD=np.array([0.1, 0.2, 0.3]),
-                            parms=np.array([[2.0], [2.0], [2.0]]),
-                            pval=0.5,
-                            waic=-2.0,
-                        )
-                    ),
-                ],
-            ),
-            average=SimpleNamespace(modelPriors=np.array([0.5, 0.5])),
-        )
-        model_results = [
-            SimpleNamespace(plotting=SimpleNamespace(dr_x=np.array([0.0, 1.0]), dr_y=np.ones(2))),
-            SimpleNamespace(
-                plotting=SimpleNamespace(dr_x=np.array([0.0, 1.0]), dr_y=np.full(2, 3.0))
-            ),
-        ]
-
-        result = ContinuousModelAverageResult.from_cpp(analysis, model_results)
-
-        expected = np.exp([0.0, -2.0])
-        expected = expected / expected.sum()
-        np.testing.assert_allclose(result.posteriors, expected)
-        np.testing.assert_allclose(result.dr_y, expected @ np.array([[1.0, 1.0], [3.0, 3.0]]))
 
     def test_loud_draw_helpers_cover_chain_and_fallback_shapes(self):
         chains = [

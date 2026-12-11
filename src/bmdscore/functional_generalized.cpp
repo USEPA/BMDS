@@ -5,7 +5,14 @@
 // #include <math.h>
 #include "functional_generalized.h"
 
+#include <memory>
+#include <stdexcept>
+
 #include "DichGammaBMD_NC.h"
+
+namespace {
+constexpr int maxSliceAttempts = 10000;
+}
 // #include <boost/math/distributions/gamma.hpp>
 
 // via the depends attribute we tell Rcpp to create hooks for
@@ -1064,7 +1071,11 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
   // Eigen::VectorXd CM = as<Eigen::VectorXd>(as<NumericVector>(cov_eta["col_means"]));
   // Eigen::MatrixXd cov = as<Eigen::MatrixXd>(as<NumericMatrix>(cov_eta["cov"]));
   //  Eigen::LLT<Eigen::MatrixXd> lltOfA(cov);
-  Eigen::MatrixXd Ainv = cov.llt().matrixL();
+  Eigen::LLT<Eigen::MatrixXd> cholesky(cov);
+  if (cholesky.info() != Eigen::Success || !theta_cur.allFinite()) {
+    throw std::runtime_error("Invalid starting state for transformed LOUD slice sampler");
+  }
+  Eigen::MatrixXd Ainv = cholesky.matrixL();
   // do the same for the trans_func (knots/betas)
   // Eigen::MatrixXd betas = as<Eigen::MatrixXd>(as<NumericMatrix>(trans_func["betas"]));
   // Eigen::MatrixXd knots = as<Eigen::MatrixXd>(as<NumericMatrix>(trans_func["knots"]));
@@ -1080,6 +1091,9 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
 
   // Wcur = Ainv.llt().solve(Wcur).reshaped();
   Wcur = Ainv.colPivHouseholderQr().solve(Wcur);
+  if (!Wcur.allFinite()) {
+    throw std::runtime_error("Invalid starting state for transformed LOUD slice sampler");
+  }
   Eigen::VectorXd Wsnew = Eigen::VectorXd::Zero(Wcur.size());
   // Wsnew.setZero();
   // initialize l,s,a,b, theta_new, cut, W, Wtemp
@@ -1093,11 +1107,17 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
   double cut = 0.0;
   double W = 0.0;
   double Wnew = 0.0;
-  gsl_rng* r = gsl_rng_alloc(gsl_rng_default);
+  std::unique_ptr<gsl_rng, decltype(&gsl_rng_free)> rng(
+      gsl_rng_alloc(gsl_rng_default), gsl_rng_free
+  );
+  gsl_rng* r = rng.get();
   gsl_rng_set(r, seed);
 
   for (auto i = 0; i < nsamples; i++) {
     cut = targett(theta_cur, X, Y, priorr, lll, priii, nonlinn);
+    if (!std::isfinite(cut)) {
+      throw std::runtime_error("Non-finite posterior in transformed LOUD slice sampler");
+    }
     cut *= -1.0;
 
     // W = cut - R::rexp(1.0);
@@ -1117,9 +1137,9 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
       b[ii] = l[ii] + s[ii] / 2.0;
     }
 
-    bool accept = true;
+    bool accepted = false;
 
-    while (accept) {
+    for (int attempt = 0; attempt < maxSliceAttempts; ++attempt) {
       for (auto ii = 0; ii < theta_cur.size(); ii++) {
         // Wsnew[ii] = R::runif(a[ii], b[ii]);
         // Wsnew[ii] = a[ii] + (b[ii] - a[ii]) * gsl_rng_uniform(r);
@@ -1140,10 +1160,11 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
       Wnew = targett(theta_new, X, Y, priorr, lll, priii, nonlinn);
       Wnew *= -1.0;
 
-      if (Wnew >= W) {
-        accept = false;
+      if (std::isfinite(Wnew) && Wnew >= W) {
+        accepted = true;
         theta_cur = theta_new;
         Wcur = Wsnew;
+        break;
       } else {
         for (auto zz = 0; zz < theta_cur.size(); zz++) {
           if (Wsnew[zz] < Wcur[zz]) {
@@ -1155,10 +1176,11 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
       }
     }
 
+    if (!accepted) {
+      throw std::runtime_error("Transformed LOUD slice sampler exceeded its proposal limit");
+    }
     returnSamples.row(i) = theta_cur;
   }
-
-  gsl_rng_free(r);
 
   return returnSamples;
 }
@@ -1177,8 +1199,11 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
 ) {
   Eigen::MatrixXd returnSamples = Eigen::MatrixXd::Zero(nsamples, Ycur.size());
 
-  // Eigen::LLT<Eigen::MatrixXd> lltOfA(cov);
-  Eigen::MatrixXd Ainv = cov.llt().matrixL();
+  Eigen::LLT<Eigen::MatrixXd> cholesky(cov);
+  if (cholesky.info() != Eigen::Success || !Ycur.allFinite()) {
+    throw std::runtime_error("Invalid starting state for initial LOUD slice sampler");
+  }
+  Eigen::MatrixXd Ainv = cholesky.matrixL();
   // do the same for the trans_func (knots/betas)
 
   // Wcur = Ainv.llt().solve(Wcur).reshaped();
@@ -1191,17 +1216,22 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
   Eigen::VectorXd a = s;
   Eigen::VectorXd b = s;
   Eigen::VectorXd Ynew = Ycur;
-  Eigen::VectorXd Yold = Ycur;
 
   double cut = 0.0;
   double W = 0.0;
   double Wnew = 0.0;
-  gsl_rng* r = gsl_rng_alloc(gsl_rng_default);
+  std::unique_ptr<gsl_rng, decltype(&gsl_rng_free)> rng(
+      gsl_rng_alloc(gsl_rng_default), gsl_rng_free
+  );
+  gsl_rng* r = rng.get();
   gsl_rng_set(r, seed);
 
   for (auto i = 0; i < nsamples; i++) {
     // cut = as<double>(target(Ycur, X, Y));
     cut = targett(Ycur, X, Y, priorr, lll, priii, nonlinn);
+    if (!std::isfinite(cut)) {
+      throw std::runtime_error("Non-finite posterior in initial LOUD slice sampler");
+    }
     cut *= -1.0;
 
     // W = cut - R::rexp(1.0);
@@ -1222,10 +1252,9 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
       b[ii] = l[ii] + s[ii] / 2.0;
     }
 
-    bool accept = true;
-    Yold = Ycur;
+    bool accepted = false;
 
-    while (accept) {
+    for (int attempt = 0; attempt < maxSliceAttempts; ++attempt) {
       for (auto ii = 0; ii < Ycur.size(); ii++) {
         // Ysnew[ii] = R::runif(a[ii], b[ii]);
         // Ysnew[ii] = a[ii] + (b[ii] - a[ii]) * gsl_rng_uniform(r);
@@ -1238,10 +1267,10 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
       Wnew = targett(Ynew, X, Y, priorr, lll, priii, nonlinn);
       Wnew *= -1.0;
 
-      if (Wnew >= W) {
-        accept = false;
+      if (std::isfinite(Wnew) && Wnew >= W) {
+        accepted = true;
         Ycur = Ynew;
-        W = Wnew;
+        break;
       } else {
         for (auto zz = 0; zz < Ycur.size(); zz++) {
           if (Ysnew[zz] < 0.0) {
@@ -1253,10 +1282,12 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
       }
     }
 
+    if (!accepted) {
+      throw std::runtime_error("Initial LOUD slice sampler exceeded its proposal limit");
+    }
     returnSamples.row(i) = Ycur;
   }
 
-  gsl_rng_free(r);
   return returnSamples;
 }
 
@@ -1781,15 +1812,14 @@ LogLikeFunction getLogLikeFunc(int ll_type) {
 
 void rg(
     int iter, Eigen::VectorXd mu, Eigen::MatrixXd sigma, std::vector<bool>& isNegative,
-    Eigen::MatrixXd& sample
+    Eigen::MatrixXd& sample, long seed
 ) {
   int dim = sample.cols();
 
   Eigen::LLT<Eigen::MatrixXd> llt(sigma);
   Eigen::MatrixXd L = llt.matrixL();
 
-  std::random_device rd;
-  std::mt19937 gen(rd());
+  std::mt19937 gen(seed);
   std::normal_distribution<> d(0, 1);
 
   Eigen::VectorXd sample_row(dim);

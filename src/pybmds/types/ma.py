@@ -244,20 +244,6 @@ class DichotomousModelAverageResult(ModelAverageResult):
         return out
 
     @staticmethod
-    def _loud_weights(scores: list[float]) -> np.ndarray:
-        scores = np.asarray(scores, dtype=float)
-        valid = np.isfinite(scores) & (scores != BMDS_BLANK_VALUE)
-        weights = np.zeros(scores.size, dtype=float)
-        if not valid.any():
-            return np.full(scores.size, BMDS_BLANK_VALUE, dtype=float)
-        finite_scores = scores[valid]
-        weights[valid] = np.exp(finite_scores - finite_scores.max())
-        weights_sum = weights.sum()
-        if weights_sum <= 0 or not np.isfinite(weights_sum):
-            return np.full(scores.size, BMDS_BLANK_VALUE, dtype=float)
-        return weights / weights_sum
-
-    @staticmethod
     def _reshape_flat_draws(draws: np.ndarray, n_chains: int) -> np.ndarray:
         draws = np.asarray(draws, dtype=float)
         if draws.ndim != 1 or n_chains <= 1:
@@ -314,40 +300,6 @@ class DichotomousModelAverageResult(ModelAverageResult):
         )
 
     @classmethod
-    def _loud_posteriors(
-        cls,
-        posteriors: np.ndarray,
-        weight_option: int,
-        waics: list[float],
-        int_factors: list[float],
-    ) -> np.ndarray:
-        valid = (
-            np.isfinite(posteriors)
-            & (posteriors != BMDS_BLANK_VALUE)
-            & (posteriors >= 0)
-            & (posteriors <= 1)
-        )
-        if valid.any() and np.isclose(posteriors[valid].sum(), 1.0):
-            return posteriors
-
-        if weight_option == 1:
-            return cls._loud_weights(waics)
-        if weight_option == 2:
-            return cls._loud_weights(int_factors)
-
-        waic_weights = cls._loud_weights(waics)
-        int_factor_weights = cls._loud_weights(int_factors)
-        usable = [
-            weights
-            for weights in (waic_weights, int_factor_weights)
-            if np.isfinite(weights).any() and (weights != BMDS_BLANK_VALUE).any()
-        ]
-        if not usable:
-            return np.full(posteriors.size, BMDS_BLANK_VALUE, dtype=float)
-        posteriors = np.mean(usable, axis=0)
-        return posteriors / posteriors.sum()
-
-    @classmethod
     def from_cpp(cls, analysis: DichotomousModelAverage, model_results) -> Self:
         # only keep positive finite values
         is_loud = analysis.average.datatype == bmdscore.loud_datatype.l_dichotomous.value
@@ -371,21 +323,19 @@ class DichotomousModelAverageResult(ModelAverageResult):
         model_int_factors: list[float] = []
         model_loglikelihoods: list[float] = []
         if is_loud:
+            weight_option = analysis.average.weightOption
             for result in analysis.result.models:
                 loud = cls._combined_loud_result(result)
                 model_p_values.append(float(getattr(loud, "pval", BMDS_BLANK_VALUE)))
                 model_waics.append(float(getattr(loud, "waic", BMDS_BLANK_VALUE)))
-                model_int_factors.append(float(getattr(loud, "int_factor", BMDS_BLANK_VALUE)))
+                if weight_option in (2, 3):
+                    model_int_factors.append(float(getattr(loud, "int_factor", BMDS_BLANK_VALUE)))
                 model_loglikelihoods.append(float(getattr(loud, "ll", BMDS_BLANK_VALUE)))
                 bmd_draws, parm_draws = cls._loud_draws(loud, n_chains)
                 bmd_draws, parm_draws = cls._apply_paired_valid_draw_mask(bmd_draws, parm_draws)
                 model_bmd.append(bmd_draws)
                 model_parms.append(parm_draws)
 
-        if is_loud:
-            posteriors = cls._loud_posteriors(
-                posteriors, analysis.average.weightOption, model_waics, model_int_factors
-            )
             models = model_results
             dr_x = np.asarray(models[0].dataset.dose_linspace(), dtype=float)
             values = []

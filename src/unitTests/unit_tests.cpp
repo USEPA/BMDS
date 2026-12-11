@@ -1522,7 +1522,7 @@ void rg_dg_test() {
     isNegative[i] = false;
   }
 
-  rg(iter, log_mu, log_cov, isNegative, g_estimate);
+  rg(iter, log_mu, log_cov, isNegative, g_estimate, 421);
   Eigen::VectorXd means = g_estimate.colwise().mean().transpose();
 
   Eigen::VectorXd expectedMeans{{10.1447911, 17.5885146, 1.2575260, 0.5929534}};
@@ -1621,7 +1621,7 @@ void bridge_sample_test() {
     mu.row(i) = model_fun(R.row(i), cvInput.doses);
   }
 
-  bridge_sample(R, mu, &cvInput, &cvPowerOut, priorr, isNegative);
+  bridge_sample(R, mu, &cvInput, &cvPowerOut, priorr, isNegative, 421);
   double expected_waic = -112.5453;
   expect_true(essentiallyEqual(expected_waic, cvPowerOut.waic, 0.001));
 
