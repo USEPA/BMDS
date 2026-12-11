@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import abc
 import logging
-from typing import TYPE_CHECKING, NamedTuple, Self
+from typing import TYPE_CHECKING, Literal, NamedTuple, Self
 
 import numpy as np
 import pandas as pd
@@ -394,6 +394,8 @@ class BmdModelAveraging(abc.ABC):
 
 
 class BmdModelAveragingSchema(BaseModel):
+    weight_option: Literal[1, 2, 3] = 1
+
     @classmethod
     def get_subclass(cls, dtype: Dtype) -> Self:
         from .cma import BmdModelAveragingContinuousSchema

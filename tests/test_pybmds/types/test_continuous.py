@@ -95,6 +95,18 @@ class TestContinuousModelSettings:
         with pytest.raises(ValidationError, match="bmr_type"):
             ContinuousModelSettings(bmr_type=7)
 
+    @pytest.mark.parametrize("bmr_type", list(ContinuousRiskType))
+    def test_loud_bmr_types(self, bmr_type):
+        settings = ContinuousModelSettings(priors=PriorClass.bayesian, bmr_type=bmr_type)
+        assert settings.bmr_type is bmr_type
+
+        if bmr_type in (ContinuousRiskType.StandardDeviation, ContinuousRiskType.RelativeDeviation):
+            settings = ContinuousModelSettings(priors=PriorClass.bayesian_loud, bmr_type=bmr_type)
+            assert settings.bmr_type is bmr_type
+        else:
+            with pytest.raises(ValidationError, match="Standard Deviation or Relative Deviation"):
+                ContinuousModelSettings(priors=PriorClass.bayesian_loud, bmr_type=bmr_type)
+
     def test_loud_mcmc_settings(self):
         settings = ContinuousModelSettings(n_chains=4, seed=123)
         assert settings.n_chains == 4

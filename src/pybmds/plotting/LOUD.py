@@ -50,7 +50,7 @@ def _arviz_hdi(draws: np.ndarray, hdi_prob: float) -> np.ndarray:
 
 
 def _arviz_summary(
-    data: xr.DataTree | None,
+    data: xr.DataTree,
     var_names: list[str],
     hdi_prob: float,
     stat_focus: str,
@@ -59,15 +59,8 @@ def _arviz_summary(
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=RuntimeWarning)
         if not _ARVIZ_USES_DATATREE:
-            legacy_data = (
-                None
-                if data is None
-                else az.InferenceData(
-                    **{name: node.to_dataset() for name, node in data.children.items()}
-                )
-            )
             return az.summary(
-                legacy_data,
+                data["posterior"].to_dataset(),
                 var_names=var_names,
                 hdi_prob=hdi_prob,
                 stat_focus=stat_focus,

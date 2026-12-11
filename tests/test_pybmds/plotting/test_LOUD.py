@@ -432,30 +432,20 @@ class TestLOUD:
         monkeypatch.setattr("pybmds.plotting.LOUD.az.hdi", fake_hdi)
         np.testing.assert_array_equal(_arviz_hdi(np.array([0.0, 1.0]), 0.9), [0.0, 1.0])
 
-        class FakeInferenceData:
-            def __init__(self, **kwargs):
-                self.groups = kwargs
-
-            @property
-            def posterior(self):
-                return self.groups["posterior"]
-
-        monkeypatch.setattr("pybmds.plotting.LOUD.az.InferenceData", FakeInferenceData)
-        seen = {}
-
-        def fake_summary(data, var_names, hdi_prob=None, stat_focus=None, **kwargs):
-            seen["legacy"] = (var_names, hdi_prob, stat_focus, type(data).__name__)
-            return pd.DataFrame({"median": [1.0]}, index=var_names)
-
-        monkeypatch.setattr("pybmds.plotting.LOUD.az.summary", fake_summary)
         legacy_idata = _data_tree(
             posterior=xr.Dataset(
                 {"x": (("chain", "draw"), np.array([[1.0, 2.0]]))},
                 coords={"chain": [0], "draw": [0, 1]},
             )
         )
-        _arviz_summary(legacy_idata, ["x"], 0.9, "median")
-        assert seen["legacy"] == (["x"], 0.9, "median", "FakeInferenceData")
+
+        def fake_summary(data, var_names, hdi_prob=None, stat_focus=None):
+            xr.testing.assert_identical(data, legacy_idata["posterior"].to_dataset())
+            assert (var_names, hdi_prob, stat_focus) == (["x"], 0.9, "median")
+            return pd.DataFrame({"median": [1.0]}, index=var_names)
+
+        monkeypatch.setattr("pybmds.plotting.LOUD.az.summary", fake_summary)
+        assert _arviz_summary(legacy_idata, ["x"], 0.9, "median").loc["x", "median"] == 1.0
 
     def test_arviz_summary_suppresses_runtime_warnings(self, monkeypatch):
         def fake_summary(*args, **kwargs):

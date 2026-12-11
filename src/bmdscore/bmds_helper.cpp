@@ -6,12 +6,14 @@
 #include <math.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <ctime>
 #include <iomanip>
 #include <numeric>
 // #include <cmath>
 #include <chrono>
 #include <limits>
+#include <map>
 #include <nlopt.hpp>
 #include <set>
 #include <stdexcept>
@@ -3403,9 +3405,61 @@ Eigen::VectorXd loud_likelihood(
   return loglik;
 }
 
+static double log1pExp(double x) {
+  return (x > 0.0 ? x : 0.0) + std::log1p(std::exp(-std::abs(x)));
+}
+
+static double estimateLogBridgeFactor(
+    const Eigen::VectorXd &proposalLogRatios, const Eigen::VectorXd &posteriorLogRatios
+) {
+  if (proposalLogRatios.size() == 0 || posteriorLogRatios.size() == 0 ||
+      !posteriorLogRatios.allFinite()) {
+    return BMDS_MISSING;
+  }
+  for (Eigen::Index i = 0; i < proposalLogRatios.size(); ++i) {
+    // A proposal draw outside the posterior support contributes zero.
+    if (std::isnan(proposalLogRatios(i)) ||
+        proposalLogRatios(i) == std::numeric_limits<double>::infinity()) {
+      return BMDS_MISSING;
+    }
+  }
+
+  // Start on the scale of the observed log density ratios.
+  double logFactor = posteriorLogRatios.mean();
+  constexpr int maxIterations = 1000;
+  constexpr double logTolerance = 1e-8;
+  Eigen::VectorXd logNumerator(proposalLogRatios.size());
+  Eigen::VectorXd logDenominator(posteriorLogRatios.size());
+  const double logProposalCount = std::log(proposalLogRatios.size());
+  const double logPosteriorCount = std::log(posteriorLogRatios.size());
+
+  // The equal bridge coefficients cancel. Factor out the current estimate from
+  // the denominator so the difference of log means is the change in logFactor.
+  for (int iteration = 0; iteration < maxIterations; ++iteration) {
+    for (Eigen::Index i = 0; i < logNumerator.size(); ++i) {
+      logNumerator(i) = -log1pExp(logFactor - proposalLogRatios(i));
+    }
+    for (Eigen::Index i = 0; i < logDenominator.size(); ++i) {
+      logDenominator(i) = -log1pExp(posteriorLogRatios(i) - logFactor);
+    }
+    const double logNum = logsumexp(logNumerator) - logProposalCount;
+    const double logDen = logsumexp(logDenominator) - logPosteriorCount;
+    const double change = logNum - logDen;
+    logFactor += change;
+    if (!std::isfinite(logFactor)) {
+      return BMDS_MISSING;
+    }
+    if (std::abs(change) <= logTolerance) {
+      return logFactor;
+    }
+  }
+  return BMDS_MISSING;
+}
+
 void bridge_sample(
     Eigen::MatrixXd &R, const Eigen::MatrixXd &mu, const struct fitInput *loudIn,
-    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative
+    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative,
+    long base_seed
 ) {
   int model_typ = getLoudModelType(loudIn->model, loudIn->dist, loudIn->datatype);
   ptr2 model_fun = choose_nonlinearity2(model_typ);
@@ -3467,7 +3521,9 @@ void bridge_sample(
 
     Eigen::MatrixXd g_estimate(loudIn->iter, log_mu.size());
 
-    rg(loudIn->iter, log_mu, log_cov, isNegative, g_estimate);
+    // Reserve chain index -1 for the model's Bridge proposal stream.
+    long proposal_seed = stableLoudSeed(base_seed, loudIn->model, loudIn->dist, -1);
+    rg(loudIn->iter, log_mu, log_cov, isNegative, g_estimate, proposal_seed);
 
     Eigen::VectorXd A = Eigen::VectorXd::Zero(R.rows());
     Eigen::VectorXd post = Eigen::VectorXd::Zero(R.rows());
@@ -3496,27 +3552,7 @@ void bridge_sample(
     dg(g_estimate, log_mu, log_cov, isNegative, g_g);
     dg(R, log_mu, log_cov, isNegative, g_post);
 
-    double p1 = 0.01;
-    double log_p1 = 0.0;
-
-    for (int i = 0; i < 20; ++i) {
-      Eigen::VectorXd log_num_weights(post.size());
-      Eigen::VectorXd log_den_weights(post.size());
-
-      for (int j = 0; j < post.size(); ++j) {
-        log_num_weights(j) = -1.0 * log(0.5 + 0.5 * exp(log(p1) + g_g(j) - post_g(j)));
-        log_den_weights(j) = -1.0 * log(0.5 * exp(post(j) - g_post(j)) + 0.5 * exp(log(p1)));
-      }
-
-      // call logsumexp
-      double log_num = logsumexp(log_num_weights) - log(log_num_weights.size());
-      double log_den = logsumexp(log_den_weights) - log(log_den_weights.size());
-
-      log_p1 = log_num - log_den;
-      p1 = exp(log_p1);
-    }
-
-    int_factor = log_p1;
+    int_factor = estimateLogBridgeFactor(post_g - g_g, post - g_post);
   }
 
   loudOut->int_factor = int_factor;
@@ -3525,6 +3561,9 @@ void bridge_sample(
 
 double logsumexp(Eigen::VectorXd X) {
   double m = X.maxCoeff();
+  if (!std::isfinite(m)) {
+    return m;
+  }
 
   double ret = 0;
   for (int i = 0; i < X.size(); ++i) {
@@ -3826,7 +3865,8 @@ void fit_Loud(const struct fitInput *loudIn, struct fitResult *loudOut, long see
 
   Eigen::MatrixXd priorr = loudIn->priorr;
   std::vector<bool> isNegative(priorr.rows());
-  Eigen::VectorXd init(priorr.rows());
+  Eigen::VectorXd init =
+      Eigen::VectorXd::Constant(priorr.rows(), std::numeric_limits<double>::quiet_NaN());
   Eigen::MatrixXd diag = Eigen::VectorXd::Constant(priorr.rows(), 1.0).asDiagonal();
   isNegative[0] = true;
   isNegative[1] = true;
@@ -3840,7 +3880,7 @@ void fit_Loud(const struct fitInput *loudIn, struct fitResult *loudOut, long see
   // Need to fix this for all models not just power
   if (loudIn->dist == distribution::log_normal) {
     if (loudIn->model == cont_model::power || loudIn->model == cont_model::hill) {
-      return;
+      throw std::invalid_argument("Unsupported continuous LOUD model for lognormal data");
     }
     switch (loudIn->model) {
       case cont_model::exp_3:
@@ -5920,7 +5960,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     }
 
     // loudIn already has priorr, so no need to pass separately
-    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative);
+    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative, base_seed);
     // Use the conventional Pearson goodness-of-fit residual degrees of
     // freedom, K - p. Use the transformed model parameter count rather than
     // R.cols(), because the LOUD latent parameterization can contain redundant
@@ -5995,7 +6035,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   }
 
   calcLoudPosteriors(
-      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption, isValid
+      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption,
+      isValid, pyMA->modelPriors
   );
 
   // unscale bmd and parms
@@ -6073,12 +6114,29 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   clean_dicho_MA_results(pyRes);
 }
 
-void calcLoudWeights(std::vector<double> &weights, std::vector<bool> &isValid) {
+void calcLoudWeights(
+    std::vector<double> &weights, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
+) {
+  if (!modelPriors.empty() && modelPriors.size() != weights.size()) {
+    throw std::invalid_argument("LOUD model priors must match the number of models.");
+  }
   std::vector<bool> usable(weights.size(), false);
   double max_weight = -DBL_MAX;
 
   for (int i = 0; i < weights.size(); i++) {
     usable[i] = isValid[i] && std::isfinite(weights[i]) && weights[i] != BMDS_MISSING;
+    if (!modelPriors.empty()) {
+      const double prior = modelPriors[i];
+      if (!std::isfinite(prior) || prior < 0.0) {
+        throw std::invalid_argument("LOUD model priors must be finite and nonnegative.");
+      }
+      usable[i] = usable[i] && prior > 0.0;
+      if (usable[i]) {
+        // Apply the prior before normalizing the log-scale scores.
+        weights[i] += std::log(prior);
+      }
+    }
     if (usable[i] && weights[i] > max_weight) {
       max_weight = weights[i];
     }
@@ -6106,19 +6164,17 @@ void calcLoudWeights(std::vector<double> &weights, std::vector<bool> &isValid) {
 
 void calcLoudPosteriors(
     std::vector<double> &waic, std::vector<double> &int_factor,
-    std::vector<double> &posterior_probs, int weightOption, std::vector<bool> &isValid
+    std::vector<double> &posterior_probs, int weightOption, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
 ) {
-  int nmodels;
   // waic calcs
   if (weightOption != 2) {
-    nmodels = waic.size();
-    calcLoudWeights(waic, isValid);
+    calcLoudWeights(waic, isValid, modelPriors);
   }
 
   // int_factor calcs
   if (weightOption != 1) {
-    nmodels = int_factor.size();
-    calcLoudWeights(int_factor, isValid);
+    calcLoudWeights(int_factor, isValid, modelPriors);
   }
 
   switch (weightOption) {
@@ -6152,13 +6208,100 @@ void calcLoudPosteriors(
       break;
     }
     default: {
-      std::cout << "incorrect weight option for Loud approach" << std::endl;
-      break;
+      throw std::invalid_argument("Invalid LOUD model weighting option.");
     }
+  }
+
+  const double total = std::accumulate(posterior_probs.begin(), posterior_probs.end(), 0.0);
+  const bool normalized = std::abs(total - 1.0) <= 1e-10;
+  const bool validWeights =
+      std::all_of(posterior_probs.begin(), posterior_probs.end(), [](double weight) {
+        return std::isfinite(weight) && weight >= 0.0 && weight <= 1.0;
+      });
+  if (!normalized || !validWeights) {
+    const char *method = weightOption == 2 ? "Bridge" : "model";
+    throw std::runtime_error(
+        std::string("LOUD model averaging could not compute valid normalized ") + method +
+        " weights."
+    );
   }
 }
 
 // entry point for continuous Loud methods
+namespace {
+struct LoudDoseStats {
+  int count;
+  double mean;
+  double variance;
+  double logMean;
+  double logVariance;
+};
+
+using LoudDoseGroups = std::map<double, std::vector<double>>;
+
+LoudDoseGroups groupLoudObservations(const python_continuous_analysis &analysis) {
+  if (analysis.n <= 0 || analysis.doses.size() != analysis.n || analysis.Y.size() != analysis.n) {
+    throw std::invalid_argument("Invalid continuous individual LOUD data dimensions");
+  }
+
+  LoudDoseGroups groups;
+  for (int i = 0; i < analysis.n; ++i) {
+    if (!std::isfinite(analysis.doses[i]) || !std::isfinite(analysis.Y[i])) {
+      throw std::invalid_argument("Continuous individual LOUD doses and responses must be finite");
+    }
+    groups[analysis.doses[i]].push_back(analysis.Y[i]);
+  }
+  if (groups.size() < 3) {
+    throw std::invalid_argument("Continuous individual LOUD requires at least three dose groups");
+  }
+
+  for (auto &[dose, responses] : groups) {
+    if (responses.size() < 2) {
+      throw std::invalid_argument(
+          "Continuous individual LOUD requires at least two responses per dose"
+      );
+    }
+    // Keep the order of sums and likelihood terms the same for every row permutation.
+    std::sort(responses.begin(), responses.end());
+  }
+  return groups;
+}
+
+LoudDoseStats loudDoseStats(const std::vector<double> &responses) {
+  int count = static_cast<int>(responses.size());
+  double mean = std::accumulate(responses.begin(), responses.end(), 0.0) / count;
+  double logSum = 0.0;
+  for (double response : responses) {
+    logSum += std::log(response);
+  }
+  double logMean = logSum / count;
+
+  double sumSquares = 0.0;
+  double logSumSquares = 0.0;
+  for (double response : responses) {
+    sumSquares += std::pow(response - mean, 2);
+    logSumSquares += std::pow(std::log(response) - logMean, 2);
+  }
+  return {count, mean, sumSquares / (count - 1), logMean, logSumSquares / (count - 1)};
+}
+
+LoudDoseStats loudDoseStats(const python_continuous_analysis &analysis, int i) {
+  double mean = analysis.Y[i];
+  double variance = std::pow(analysis.sd[i], 2);
+  return {
+      static_cast<int>(analysis.n_group[i]), mean, variance, std::log(mean),
+      std::log(1 + variance / std::pow(mean, 2))
+  };
+}
+
+double pooledLoudVariance(const LoudDoseStats &low, const LoudDoseStats &high, bool logScale) {
+  double lowVariance = logScale ? low.logVariance : low.variance;
+  double highVariance = logScale ? high.logVariance : high.variance;
+  return ((low.count - 1) * lowVariance + (high.count - 1) * highVariance) /
+         (low.count + high.count - 2);
+}
+}  // namespace
+
 void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_continuousMA_analysis *pyMA, struct python_continuousMA_result *pyRes
 ) {
@@ -6176,163 +6319,58 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     pyMA->seed = time(NULL);
   }
 
-  Eigen::VectorXd D1 =
-      Eigen::Map<Eigen::VectorXd>(pyMA->pyCA.doses.data(), pyMA->pyCA.doses.size());
+  const auto &analysis = pyMA->pyCA;
+  bool individual = pyMA->datatype == loud_datatype::l_individual;
+  if (!individual && pyMA->datatype != loud_datatype::l_summary) {
+    throw std::invalid_argument("Unsupported continuous LOUD data type");
+  }
+  if (analysis.n <= 0 || analysis.doses.size() != analysis.n || analysis.Y.size() != analysis.n ||
+      (!individual && (analysis.n < 3 || analysis.n_group.size() != analysis.n ||
+                       analysis.sd.size() != analysis.n))) {
+    throw std::invalid_argument("Invalid continuous LOUD data dimensions");
+  }
 
-  Eigen::MatrixXd D(D1.size(), 1);
-  D.col(0) = D1;
+  Eigen::VectorXd doses = Eigen::Map<const Eigen::VectorXd>(analysis.doses.data(), analysis.n);
+  Eigen::VectorXd responses = Eigen::Map<const Eigen::VectorXd>(analysis.Y.data(), analysis.n);
+  double max_dose = doses.maxCoeff();
+  if (!doses.allFinite() || max_dose <= 0.0) {
+    throw std::invalid_argument("Continuous LOUD requires finite doses and a positive maximum dose"
+    );
+  }
 
-  // scale dose
-  double max_dose = D.maxCoeff();
-  D = (1 / max_dose) * D;
+  LoudDoseStats low, high;
+  if (individual) {
+    LoudDoseGroups groups = groupLoudObservations(analysis);
+    low = loudDoseStats(groups.begin()->second);
+    high = loudDoseStats(groups.rbegin()->second);
+    int row = 0;
+    for (const auto &[dose, groupResponses] : groups) {
+      for (double response : groupResponses) {
+        doses[row] = dose;
+        responses[row] = response;
+        ++row;
+      }
+    }
+  } else {
+    low = loudDoseStats(analysis, 0);
+    high = loudDoseStats(analysis, analysis.n - 1);
+  }
+  doses *= 1 / max_dose;
 
-  bool isIncreasing = pyMA->pyCA.isIncreasing;
-  if (pyMA->pyCA.detectAdvDir) {
-    // this will override isIncreasing
+  if (analysis.detectAdvDir) {
     determineAdvDir(&pyMA->pyCA);
   }
 
-  std::vector<int> N_obs;
-  std::vector<double> mean;
-  std::vector<double> logMean;
-  int n;  // total number of observations across all dose groups
-  double tmpMean = 0.0;
-  double tmpLogMean = 0.0;
-  int count = 0;
-
-  if (pyMA->datatype == loud_datatype::l_individual) {
-    double curDose = D(0);
-    for (int i = 0; i < pyMA->pyCA.n; i++) {
-      if (D(i) == curDose) {
-        count++;
-        tmpMean += pyMA->pyCA.Y[i];
-        tmpLogMean += std::log(pyMA->pyCA.Y[i]);
-      } else {
-        N_obs.push_back(count);
-        mean.push_back(tmpMean / count);
-        logMean.push_back(tmpLogMean / count);
-        curDose = D(i);
-        count = 1;
-        tmpMean = pyMA->pyCA.Y[i];
-        tmpLogMean = std::log(pyMA->pyCA.Y[i]);
-      }
-    }
-    n = pyMA->pyCA.n;
-    N_obs.push_back(count);
-    mean.push_back(tmpMean / count);
-    logMean.push_back(tmpLogMean / count);
-  } else if (pyMA->datatype == loud_datatype::l_summary) {
-    mean = pyMA->pyCA.Y;
-    n = 0;
-    for (int i = 0; i < pyMA->pyCA.n; i++) {
-      logMean.push_back(log(pyMA->pyCA.Y[i]));
-      N_obs.push_back(pyMA->pyCA.n_group[i]);
-      n += pyMA->pyCA.n_group[i];
-    }
-  } else {
-    std::cout << "datatype not supported" << std::endl;
-  }
-
-  // variances
-  std::vector<double> sumsq;
-  std::vector<double> logSumsq;
-  std::vector<double> var;
-  std::vector<double> logVar;
-  double sums = 0.0;
-  double logSums = 0.0;
-  if (pyMA->datatype == loud_datatype::l_individual) {
-    count = 0;
-    for (int i = 0; i < N_obs.size(); i++) {
-      for (int j = 0; j < N_obs[i]; j++) {
-        sums += std::pow(pyMA->pyCA.Y[count] - mean[i], 2);
-        logSums += std::pow(std::log(pyMA->pyCA.Y[count]) - logMean[i], 2);
-        count++;
-      }
-      sumsq.push_back(sums);
-      logSumsq.push_back(logSums);
-
-      var.push_back(sums / (N_obs[i] - 1));
-      logVar.push_back(logSums / (N_obs[i] - 1));
-      sums = 0.0;
-      logSums = 0.0;
-    }
-  } else if (pyMA->datatype == loud_datatype::l_summary) {
-    for (int i = 0; i < pyMA->pyCA.n; i++) {
-      var.push_back(pow(pyMA->pyCA.sd[i], 2));
-      logVar.push_back(log(1 + pow(pyMA->pyCA.sd[i], 2) / pow(pyMA->pyCA.Y[i], 2)));
-    }
-  } else {
-    std::cout << "datatype not supported" << std::endl;
-  }
-
-  double numerator = 0.0;
-  double denominator = 0.0;
-  double numerator2 = 0.0;
-  double denominator2 = 0.0;
-  int loopSize;
-  for (int i = 0; i < N_obs.size(); i++) {
-    numerator += (N_obs[i] - 1) * var[i];
-    denominator += N_obs[i] - 1;
-  }
-
-  double ssq = numerator / denominator;
-
-  double num_01 = (N_obs[0] - 1) * var[0] + (N_obs[N_obs.size() - 1] - 1) * var[var.size() - 1];
-  double den_01 = (N_obs[0] - 1) + (N_obs[N_obs.size() - 1] - 1);
-
-  double ssq01 = num_01 / den_01;
-  int N_obs01 = N_obs[0] + N_obs[N_obs.size() - 1];
-
-  // log scale version
-  double ssq_log01 =
-      ((N_obs[0] - 1) * logVar[0] + (N_obs[N_obs.size() - 1] - 1) * logVar[logVar.size() - 1]) /
-      den_01;
-
-  // define post data - skip dose group 0 and N
-  int postStartInd;
-  int postEndInd;
-  if (pyMA->datatype == loud_datatype::l_individual) {
-    postStartInd = N_obs[0];
-    postEndInd = pyMA->pyCA.n - N_obs[N_obs.size() - 1];
-  } else if (pyMA->datatype == loud_datatype::l_summary) {
-    postStartInd = 1;
-    postEndInd = pyMA->pyCA.n - 1;
-  } else {
-    std::cout << "incorrect datatype" << std::endl;
-  }
-  std::vector<double> doses_posttmp;
-  std::vector<double> Y_posttmp;
-  std::vector<double> logY_post;
-  std::vector<double> std_post;
-  std::vector<double> N_post;
-  for (int i = postStartInd; i < postEndInd; i++) {
-    doses_posttmp.push_back(D(i));
-    Y_posttmp.push_back(pyMA->pyCA.Y[i]);
-    logY_post.push_back(log(pyMA->pyCA.Y[i]));
-  }
-  if (pyMA->datatype == loud_datatype::l_summary) {
-    for (int i = postStartInd; i < postEndInd; i++) {
-      std_post.push_back(pyMA->pyCA.sd[i]);
-      N_post.push_back(pyMA->pyCA.n_group[i]);
-    }
-  }
-
-  int postSize = doses_posttmp.size();
-
-  Eigen::MatrixXd doses_post =
-      Eigen::Map<Eigen::VectorXd>(doses_posttmp.data(), doses_posttmp.size());
-
-  Eigen::MatrixXd Y_post;
-
-  if (pyMA->datatype == loud_datatype::l_individual) {
-    Y_post = Eigen::Map<Eigen::VectorXd>(Y_posttmp.data(), Y_posttmp.size());
-  } else if (pyMA->datatype == loud_datatype::l_summary) {
-    if (pyMA->datatype == loud_datatype::l_summary) {
-      Y_post.resize(Y_posttmp.size(), 3);
-      Y_post.col(0) = Eigen::Map<Eigen::VectorXd>(Y_posttmp.data(), Y_posttmp.size());
-      Y_post.col(1) = Eigen::Map<Eigen::VectorXd>(std_post.data(), std_post.size());
-      Y_post.col(2) = Eigen::Map<Eigen::VectorXd>(N_post.data(), N_post.size());
-    }
+  // The endpoint groups inform the priors. The remaining rows inform the likelihood.
+  int postStart = individual ? low.count : 1;
+  int postSize = analysis.n - postStart - (individual ? high.count : 1);
+  Eigen::MatrixXd doses_post = doses.segment(postStart, postSize);
+  Eigen::MatrixXd Y_post(postSize, individual ? 1 : 3);
+  Y_post.col(0) = responses.segment(postStart, postSize);
+  if (!individual) {
+    Y_post.col(1) = Eigen::Map<const Eigen::VectorXd>(analysis.sd.data() + postStart, postSize);
+    Y_post.col(2) =
+        Eigen::Map<const Eigen::VectorXd>(analysis.n_group.data() + postStart, postSize);
   }
 
   // fits
@@ -6341,22 +6379,21 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   int burnin = pyMA->pyCA.burnin;
 
   struct fitInput cvInput = createFitInput(
-      doses_post, Y_post, mean[0], mean[mean.size() - 1], N_obs[0], N_obs[N_obs.size() - 1], var[0],
-      var[var.size() - 1], N_obs[0] + N_obs[N_obs.size() - 1], ssq01, samples, burnin, bmr,
+      doses_post, Y_post, low.mean, high.mean, low.count, high.count, low.variance, high.variance,
+      low.count + high.count, pooledLoudVariance(low, high, false), samples, burnin, bmr,
       distribution::normal, pyMA->datatype, pyMA->pyCA.BMD_type, pyMA->pyCA.isIncreasing,
       pyMA->weightOption, pyMA->pyCA.tail_prob
   );
 
   struct fitInput ncvInput = createFitInput(
-      doses_post, Y_post, mean[0], mean[mean.size() - 1], N_obs[0], N_obs[N_obs.size() - 1], var[0],
-      var[var.size() - 1], BMDS_MISSING, BMDS_MISSING, samples, burnin, bmr,
-      distribution::normal_ncv, pyMA->datatype, pyMA->pyCA.BMD_type, pyMA->pyCA.isIncreasing,
-      pyMA->weightOption, pyMA->pyCA.tail_prob
+      doses_post, Y_post, low.mean, high.mean, low.count, high.count, low.variance, high.variance,
+      BMDS_MISSING, BMDS_MISSING, samples, burnin, bmr, distribution::normal_ncv, pyMA->datatype,
+      pyMA->pyCA.BMD_type, pyMA->pyCA.isIncreasing, pyMA->weightOption, pyMA->pyCA.tail_prob
   );
 
   struct fitInput logcvInput = createFitInput(
-      doses_post, Y_post, logMean[0], logMean[logMean.size() - 1], N_obs[0],
-      N_obs[N_obs.size() - 1], var[0], var[var.size() - 1], N_obs01, ssq_log01, samples, burnin,
+      doses_post, Y_post, low.logMean, high.logMean, low.count, high.count, low.variance,
+      high.variance, low.count + high.count, pooledLoudVariance(low, high, true), samples, burnin,
       bmr, distribution::log_normal, pyMA->datatype, pyMA->pyCA.BMD_type, pyMA->pyCA.isIncreasing,
       pyMA->weightOption, pyMA->pyCA.tail_prob
   );
@@ -6390,10 +6427,10 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
 
   // required for additional calcs
   continuous_analysis CA;
-  std::vector<double> CA_Y(n);
-  std::vector<double> CA_doses(n);
-  std::vector<double> CA_n_group(n);
-  std::vector<double> CA_sd(n);
+  std::vector<double> CA_Y(analysis.n);
+  std::vector<double> CA_doses(analysis.n);
+  std::vector<double> CA_n_group(analysis.n);
+  std::vector<double> CA_sd(analysis.n);
   CA.Y = CA_Y.data();
   CA.doses = CA_doses.data();
   CA.n_group = CA_n_group.data();
@@ -6401,9 +6438,9 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
 
   convertFromPythonContAnalysis(&CA, &pyMA->pyCA);
 
-  // ensure we are using scaled doses
-  for (int i = 0; i < D.rows(); i++) {
-    CA.doses[i] = D(i);
+  for (int i = 0; i < analysis.n; ++i) {
+    CA.doses[i] = doses[i];
+    CA.Y[i] = responses[i];
   }
 
   int model_typ;
@@ -6642,7 +6679,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     }
 
     // loudIn already has priorr, so no need to pass separately
-    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative);
+    bridge_sample(combLoudRes->R, mu, &loudIn, combLoudRes, priorr, isNegative, base_seed);
     combLoudRes->pval = pivotal_pvalue(combLoudRes->R, &loudIn, mu);
 
     // convert python_continuous_analysis to continuous_analysis
@@ -6737,7 +6774,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     posterior_probs_int_factor.push_back(pyRes->models[i].combinedLoudRes.int_factor);
   }
   calcLoudPosteriors(
-      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption, isValid
+      posterior_probs_waic, posterior_probs_int_factor, posterior_probs, pyMA->weightOption,
+      isValid, pyMA->modelPriors
   );
 
   // unscale bmd and parms, etc
@@ -10160,109 +10198,30 @@ double zeroin_nested(
 }
 
 std::vector<std::vector<double>> createDefaultPriors(struct python_continuousMA_analysis *pyMA) {
-  std::vector<int> N_obs;
-  std::vector<double> mean;
-  std::vector<double> logMean;
-  int n;  // total number of observations across all dose groups
-  double tmpMean = 0.0;
-  double tmpLogMean = 0.0;
-  int count = 0;
-
+  const auto &analysis = pyMA->pyCA;
+  LoudDoseStats low, high;
   if (pyMA->datatype == loud_datatype::l_individual) {
-    double curDose = pyMA->pyCA.doses[0];
-    for (int i = 0; i < pyMA->pyCA.n; i++) {
-      if (pyMA->pyCA.doses[i] == curDose) {
-        count++;
-        tmpMean += pyMA->pyCA.Y[i];
-        tmpLogMean += std::log(pyMA->pyCA.Y[i]);
-      } else {
-        N_obs.push_back(count);
-        mean.push_back(tmpMean / count);
-        logMean.push_back(tmpLogMean / count);
-        curDose = pyMA->pyCA.doses[i];
-        count = 1;
-        tmpMean = pyMA->pyCA.Y[i];
-        tmpLogMean = std::log(pyMA->pyCA.Y[i]);
-      }
-    }
-    n = pyMA->pyCA.n;
-    N_obs.push_back(count);
-    mean.push_back(tmpMean / count);
-    logMean.push_back(tmpLogMean / count);
-  } else if (pyMA->datatype == loud_datatype::l_summary) {
-    mean = pyMA->pyCA.Y;
-    n = 0;
-    for (int i = 0; i < pyMA->pyCA.n; i++) {
-      logMean.push_back(log(pyMA->pyCA.Y[i]));
-      N_obs.push_back(pyMA->pyCA.n_group[i]);
-      n += pyMA->pyCA.n_group[i];
-    }
+    LoudDoseGroups groups = groupLoudObservations(analysis);
+    low = loudDoseStats(groups.begin()->second);
+    high = loudDoseStats(groups.rbegin()->second);
+  } else if (pyMA->datatype == loud_datatype::l_summary && analysis.n >= 3) {
+    low = loudDoseStats(analysis, 0);
+    high = loudDoseStats(analysis, analysis.n - 1);
   } else {
-    std::cout << "datatype not supported" << std::endl;
-  }
-  // variances
-  std::vector<double> sumsq;
-  std::vector<double> logSumsq;
-  std::vector<double> var;
-  std::vector<double> logVar;
-  double sums = 0.0;
-  double logSums = 0.0;
-  if (pyMA->datatype == loud_datatype::l_individual) {
-    count = 0;
-    for (int i = 0; i < N_obs.size(); i++) {
-      for (int j = 0; j < N_obs[i]; j++) {
-        sums += std::pow(pyMA->pyCA.Y[count] - mean[i], 2);
-        logSums += std::pow(std::log(pyMA->pyCA.Y[count]) - logMean[i], 2);
-        count++;
-      }
-      sumsq.push_back(sums);
-      logSumsq.push_back(logSums);
-
-      var.push_back(sums / (N_obs[i] - 1));
-      logVar.push_back(logSums / (N_obs[i] - 1));
-      sums = 0.0;
-      logSums = 0.0;
-    }
-  } else if (pyMA->datatype == loud_datatype::l_summary) {
-    for (int i = 0; i < pyMA->pyCA.n; i++) {
-      var.push_back(pow(pyMA->pyCA.sd[i], 2));
-      logVar.push_back(log(1 + pow(pyMA->pyCA.sd[i], 2) / pow(pyMA->pyCA.Y[i], 2)));
-    }
-  } else {
-    std::cout << "datatype not supported" << std::endl;
+    throw std::invalid_argument("Invalid continuous LOUD data for default priors");
   }
 
-  double numerator = 0.0;
-  double denominator = 0.0;
-  double numerator2 = 0.0;
-  double denominator2 = 0.0;
-  int loopSize;
-  for (int i = 0; i < N_obs.size(); i++) {
-    numerator += (N_obs[i] - 1) * var[i];
-    denominator += N_obs[i] - 1;
-  }
-
-  double ssq = numerator / denominator;
-
-  double num_01 = (N_obs[0] - 1) * var[0] + (N_obs[N_obs.size() - 1] - 1) * var[var.size() - 1];
-  double den_01 = (N_obs[0] - 1) + (N_obs[N_obs.size() - 1] - 1);
-
-  double ssq01 = num_01 / den_01;
-  int N_obs01 = N_obs[0] + N_obs[N_obs.size() - 1];
-  // log scale version
-  double ssq_log01 =
-      ((N_obs[0] - 1) * logVar[0] + (N_obs[N_obs.size() - 1] - 1) * logVar[logVar.size() - 1]) /
-      den_01;
-
-  int N0 = N_obs[0];
-  int N1 = N_obs[N_obs.size() - 1];
+  int N0 = low.count;
+  int N1 = high.count;
   int N = N0 + N1;
-  double s0sq = var[0];
-  double s1sq = var[var.size() - 1];
-  double logmean0 = logMean[0];
-  double logmean1 = logMean[logMean.size() - 1];
-  double mean0 = mean[0];
-  double mean1 = mean[mean.size() - 1];
+  double s0sq = low.variance;
+  double s1sq = high.variance;
+  double logmean0 = low.logMean;
+  double logmean1 = high.logMean;
+  double mean0 = low.mean;
+  double mean1 = high.mean;
+  double ssq01 = pooledLoudVariance(low, high, false);
+  double ssq_log01 = pooledLoudVariance(low, high, true);
 
   std::vector<double> rowA = {5, N0 - 1.0, mean0, sqrt(s0sq / (N0 - 1)), 1};
   std::vector<double> rowB = {5, N1 - 1.0, mean1, sqrt(s1sq / (N1 - 1)), 1};
