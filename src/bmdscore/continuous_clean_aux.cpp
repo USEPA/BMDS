@@ -162,23 +162,15 @@ Eigen::MatrixXd createSuffStat(Eigen::MatrixXd Y, Eigen::MatrixXd X, bool is_log
   return SSTAT;
 }
 
-// FIXME: CHECK IF WE ARE RESCALING THE VARIANCE PARAMETERS CORRECTLY
 Eigen::MatrixXd rescale_parms(
     Eigen::MatrixXd parms, cont_model model, double max_dose, double bkground, bool is_logNormal,
-    int degree
+    int degree, bool is_const_var
 ) {
   switch (model) {
     case cont_model::hill:
       parms(0, 0) *= bkground;
       parms(1, 0) *= bkground;
       parms(2, 0) *= max_dose;
-      if (!is_logNormal) {
-        if (parms.rows() == 5) {
-          parms(4, 0) += 2 * log(bkground);
-        } else {
-          parms(5, 0) += 2 * log(bkground);
-        }
-      }
       break;
     case cont_model::l_hill_efsa:
       parms(0, 0) *= bkground;
@@ -186,28 +178,28 @@ Eigen::MatrixXd rescale_parms(
       if (!is_logNormal) {
         parms(parms.rows() - 1, 0) += 2 * log(bkground);
       }
-      break;
+      return parms;
     case cont_model::l_lognormal_efsa:
       parms(0, 0) *= bkground;
       parms(1, 0) /= pow(max_dose, parms(3, 0));
       if (!is_logNormal) {
         parms(parms.rows() - 1, 0) += 2 * log(bkground);
       }
-      break;
+      return parms;
     case cont_model::l_gamma_efsa:
       parms(0, 0) *= bkground;
       parms(1, 0) /= pow(max_dose, 1.0);
       if (!is_logNormal) {
         parms(parms.rows() - 1, 0) += 2 * log(bkground);
       }
-      break;
+      return parms;
     case cont_model::l_invexp_efsa:
       parms(0, 0) *= bkground;
       parms(1, 0) *= pow(max_dose, parms(3, 0));
       if (!is_logNormal) {
         parms(parms.rows() - 1, 0) += 2 * log(bkground);
       }
-      break;
+      return parms;
     case cont_model::l_lms_efsa:
       parms(0, 0) *= bkground;
       parms(3, 0) /= pow(max_dose, 2);
@@ -215,44 +207,17 @@ Eigen::MatrixXd rescale_parms(
       if (!is_logNormal) {
         parms(parms.rows() - 1, 0) += 2 * log(bkground);
       }
-      break;
+      return parms;
     case cont_model::exp_3:
-
-      parms(0, 0) *= bkground;
-      parms(1, 0) *= 1 / max_dose;
-      if (!is_logNormal) {
-        if (parms.rows() == 4) {
-          parms(3, 0) += 2 * log(bkground);
-        } else {
-          parms(4, 0) += 2 * log(bkground);
-        }
-      }
-
-      break;
     case cont_model::exp_5:
-
       parms(0, 0) *= bkground;
       parms(1, 0) *= 1 / max_dose;
-      if (!is_logNormal) {
-        if (parms.rows() == 5) {
-          parms(4, 0) += 2 * log(bkground);
-        } else {
-          parms(5, 0) += 2 * log(bkground);
-        }
-      }
       break;
 
     case cont_model::power:
       parms(0, 0) *= bkground;
       parms(1, 0) *= bkground;
       parms(1, 0) *= pow(1 / max_dose, parms(2, 0));
-      if (!is_logNormal) {
-        if (parms.rows() == 4) {
-          parms(3, 0) += 2 * log(bkground);
-        } else {
-          parms(4, 0) += 2 * log(bkground);
-        }
-      }
       break;
     case cont_model::polynomial:
 
@@ -262,8 +227,7 @@ Eigen::MatrixXd rescale_parms(
       if (!is_logNormal) {
         parms(parms.rows() - 1, 0) += 2 * log(bkground);
       }
-
-      break;
+      return parms;
     case cont_model::funl:
       parms(0, 0) *= bkground;
       parms(1, 0) *= bkground;
@@ -271,17 +235,15 @@ Eigen::MatrixXd rescale_parms(
       parms(3, 0) *= max_dose;
       parms(4, 0) *= max_dose;
       parms(5, 0) += 2 * log(abs(1 / max_dose));
-      if (!is_logNormal) {
-        if (parms.rows() == 7) {
-          parms(6, 0) += 2 * log(bkground);
-        } else {
-          parms(7, 0) += 2 * log(bkground);
-        }
-      }
       break;
     default:
-      // don't know what to do so we return
-      break;
+      return parms;
+  }
+
+  if (!is_logNormal && bkground != 1.0) {
+    Eigen::Index log_variance = parms.rows() - 1;
+    double rho = is_const_var ? 0.0 : parms(log_variance - 1, 0);
+    parms(log_variance, 0) += (2.0 - rho) * log(bkground);
   }
 
   return parms;

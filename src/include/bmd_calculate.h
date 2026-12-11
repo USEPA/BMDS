@@ -697,7 +697,8 @@ void RescaleContinuousModel(
       degree--;
     }
   }
-  Eigen::MatrixXd temp = rescale_parms(*betas, CM, max_dose, divisor, is_logNormal, degree);
+  Eigen::MatrixXd temp =
+      rescale_parms(*betas, CM, max_dose, divisor, is_logNormal, degree, is_const_var);
   // fixme: in the future we might need to change a few things
   //  if there are more complicated priors
   int adverseR = 0;

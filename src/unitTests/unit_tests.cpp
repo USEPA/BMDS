@@ -1,14 +1,57 @@
 // unit_tests.cpp
 #include "unit_tests.h"
 
+#include <stdexcept>
 #include <vector>
 
+#include "IDPrior.h"
 #include "assert.h"
+#include "bmd_calculate.h"
 #include "bmds_helper.h"
 #include "functional_generalized.h"
+#include "normal_POWER_NC.h"
+
+namespace {
+
+void continuous_variance_rescaling_test() {
+  constexpr double background = 4.0;
+  constexpr double max_dose = 8.0;
+  const Eigen::MatrixXd doses{{0.0}, {0.25}, {1.0}};
+  const Eigen::MatrixXd responses = Eigen::MatrixXd::Zero(doses.rows(), 1);
+
+  auto check = [&](normalLLModel &model, cont_model model_type, const Eigen::MatrixXd &parameters,
+                   bool is_const_var) {
+    Eigen::MatrixXd restored = parameters;
+    Eigen::MatrixXd prior = Eigen::MatrixXd::Zero(parameters.rows(), 5);
+    RescaleContinuousModel<IDPrior>(
+        model_type, &prior, &restored, max_dose, background, true, false, is_const_var
+    );
+    const Eigen::MatrixXd expected = background * background * model.variance(parameters, doses);
+    if (!model.variance(restored, doses * max_dose).isApprox(expected)) {
+      throw std::runtime_error(
+          "Restoring response units must multiply variance by background squared"
+      );
+    }
+  };
+
+  normalPOWER_BMD_NC power_cv(responses, doses, false, true, 0);
+  const Eigen::MatrixXd power_cv_parameters{{2.0}, {1.0}, {1.0}, {std::log(2.0)}};
+  check(power_cv, cont_model::power, power_cv_parameters, true);
+
+  normalPOWER_BMD_NC power_ncv(responses, doses, false, false, 0);
+  const Eigen::MatrixXd power_ncv_parameters{{2.0}, {1.0}, {1.0}, {1.5}, {std::log(2.0)}};
+  check(power_ncv, cont_model::power, power_ncv_parameters, false);
+
+  normalEXPONENTIAL_BMD_NC exp3(responses, doses, false, false, NORMAL_EXP3_UP);
+  const Eigen::MatrixXd exp3_parameters{{2.0}, {1.0}, {0.0}, {1.0}, {1.5}, {std::log(2.0)}};
+  check(exp3, cont_model::exp_3, exp3_parameters, false);
+}
+
+}  // namespace
 
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
+  continuous_variance_rescaling_test();
   objfunc_test();
   // Nlogist_probs_test();
   //// Nctr_probs_test();
