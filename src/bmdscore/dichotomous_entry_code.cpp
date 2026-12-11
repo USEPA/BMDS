@@ -469,7 +469,7 @@ void estimate_ma_MCMC(
         res->models[i]->cov, res->models[i]->nparms, res->models[i]->nparms
     );
     Eigen::MatrixXd cov = transfer_mat;
-    temp = res->models[i]->nparms / 2 * log(2 * M_PI) - res->models[i]->max +
+    temp = res->models[i]->nparms / 2.0 * log(2 * M_PI) - res->models[i]->max +
            0.5 * log(max(0.0, cov.determinant()));
     if (isfinite(temp)) {
       max_prob = temp > max_prob ? temp : max_prob;
@@ -609,7 +609,7 @@ void estimate_ma_laplace(
         res->models[i]->cov, res->models[i]->nparms, res->models[i]->nparms
     );
     Eigen::MatrixXd cov = transfer_mat;
-    temp = res->models[i]->nparms / 2 * log(2 * M_PI) - res->models[i]->max +
+    temp = res->models[i]->nparms / 2.0 * log(2 * M_PI) - res->models[i]->max +
            0.5 * log(max(0.0, cov.determinant()));
 
     if (isfinite(temp)) {
