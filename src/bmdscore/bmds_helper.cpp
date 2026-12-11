@@ -1310,7 +1310,6 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
   std::vector<double> temp_adj(res->nparms);
   double *adj = temp_adj.data();  // adjustments for transformed parameters
   int diagInd = 0;                // 1d index of 2d diagonal location
-  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1323,27 +1322,18 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
   // now check if parameters were transformed and modify adj values accordingly
   // if transformed, then multiply adj * derivative of transform (at parm value)
   switch (res->model) {
-    // transform parameters which were computed using a logistic dist.
-    // void rescale_dichoParms(int model, struct dichotomous_model_result *res){
     case dich_model::d_multistage:
     case dich_model::d_weibull:
     case dich_model::d_gamma:
     case dich_model::d_loglogistic:
     case dich_model::d_qlinear:
     case dich_model::d_logprobit:
-      // background parameter
-      tmp = exp(-1 * res->parms[0]);
-      tmp = tmp / ((1.0 + tmp) * (1.0 + tmp));
-      adj[0] = tmp * tmp;
+      // The reported parameter is a probability and its covariance is on the logit scale.
+      adj[0] = res->parms[0] * (1.0 - res->parms[0]);
       break;
     case dich_model::d_hill:
-      // background and v parameter
-      tmp = exp(-1 * res->parms[0]);
-      tmp = tmp / ((1.0 + tmp) * (1.0 + tmp));
-      adj[0] = tmp * tmp;
-      tmp = exp(-1 * res->parms[1]);
-      tmp = tmp / ((1.0 + tmp) * (1.0 + tmp));
-      adj[1] = tmp * tmp;
+      adj[0] = res->parms[0] * (1.0 - res->parms[0]);
+      adj[1] = res->parms[1] * (1.0 - res->parms[1]);
       break;
     default:
       break;
@@ -1803,7 +1793,8 @@ void determineAdvDir(struct continuous_analysis *CA) {
 }
 
 void bmdsConvertSStat(
-    struct continuous_analysis *CA, struct continuous_analysis *CAss, bool clean
+    struct continuous_analysis *CA, struct continuous_analysis *CAss, bool clean,
+    Eigen::MatrixXd *logStats
 ) {
   // standardize the data
   int n_rows = CA->n;
@@ -1819,8 +1810,19 @@ void bmdsConvertSStat(
       Xin(i, 0) = CA->doses[i];
     }
     bool canConvert = convertSStat(Yin, Xin, &SSTAT, &SSTAT_LN, &X);
+    if (!canConvert && logStats != nullptr) {
+      // The GOF residual only needs the log mean, which exists for singleton groups.
+      SSTAT = createSuffStat(Yin, Xin, false);
+      SSTAT_LN = createSuffStat(Yin, Xin, true);
+      const auto uniqueDoses = unique_list(Xin);
+      X = Eigen::Map<const Eigen::VectorXd>(uniqueDoses.data(), uniqueDoses.size());
+      canConvert = true;
+    }
     bool isLognormal = CAss->disttype == distribution::log_normal;
     if (canConvert) {
+      if (logStats != nullptr) {
+        *logStats = SSTAT_LN;
+      }
       if (clean) {
         if (isLognormal) {
           Y = cleanSuffStat(SSTAT_LN, X, true, false);
@@ -4011,6 +4013,8 @@ void additional_cont_calcs(
   std::vector<double> means;
   std::vector<double> n_group;
   std::vector<double> sd;
+  Eigen::MatrixXd observedLogStats;
+  const bool lognormal = anal->disttype == distribution::log_normal;
 
   if (anal->suff_stat) {
     GOFanal = *anal;
@@ -4040,7 +4044,7 @@ void additional_cont_calcs(
     GOFanal.prior_cols = BMDS_MISSING;
     GOFanal.disttype = distribution::normal;  // needed for all distrubutions to avoid error in ln
                                               // conversion to suff_stats
-    bmdsConvertSStat(anal, &GOFanal, true);
+    bmdsConvertSStat(anal, &GOFanal, true, lognormal ? &observedLogStats : nullptr);
     GOFanal.suff_stat = true;
   }
 
@@ -4073,35 +4077,50 @@ void additional_cont_calcs(
   }
 
   for (int i = 0; i < GOFanal.n; i++) {
+    double estimatedMean = GOFres.expected[i];
+    double estimatedSD = GOFres.sd[i];
+    const double observedMean = GOFanal.Y[i];
+    const double observedSD = GOFanal.sd[i];
+    const double rootN = sqrt(GOFanal.n_group[i]);
+    double residual;
+    if (lognormal) {
+      const double fittedLogMean = GOFres.expected[i];
+      const double fittedLogSD = GOFres.sd[i];
+      double observedLogMean;
+      double observedLogSD;
+      if (anal->suff_stat) {
+        const double cv = observedSD / observedMean;
+        const double observedLogVariance = log1p(cv * cv);
+        observedLogMean = log(observedMean) - observedLogVariance / 2.0;
+        observedLogSD = sqrt(observedLogVariance);
+      } else {
+        observedLogMean = observedLogStats(i, 0);
+        observedLogSD = observedLogStats(i, 2);
+      }
+
+      // The BMDS user guide defines the lognormal scaled residual on the log scale.
+      residual = rootN * (observedLogMean - fittedLogMean) / fittedLogSD;
+      gof->calcMean.push_back(exp(observedLogMean));
+      gof->calcSD.push_back(exp(observedLogSD));
+
+      const double logVariance = fittedLogSD * fittedLogSD;
+      estimatedMean = exp(fittedLogMean + logVariance / 2.0);
+      estimatedSD = estimatedMean * sqrt(expm1(logVariance));
+    } else {
+      residual = rootN * (observedMean - estimatedMean) / estimatedSD;
+      gof->calcMean.push_back(observedMean);
+      gof->calcSD.push_back(observedSD);
+    }
+
     gof->dose.push_back(GOFanal.doses[i]);
     gof->size.push_back(GOFanal.n_group[i]);
-    gof->estMean.push_back(GOFres.expected[i]);
-    gof->obsMean.push_back(GOFanal.Y[i]);
-    gof->estSD.push_back(GOFres.sd[i]);
-    gof->obsSD.push_back(GOFanal.sd[i]);
-    gof->res.push_back(sqrt(gof->size[i]) * (gof->obsMean[i] - gof->estMean[i]) / gof->estSD[i]);
+    gof->estMean.push_back(estimatedMean);
+    gof->obsMean.push_back(observedMean);
+    gof->estSD.push_back(estimatedSD);
+    gof->obsSD.push_back(observedSD);
+    gof->res.push_back(residual);
   }
   gof->n = GOFanal.n;
-  if (GOFanal.disttype == distribution::log_normal) {
-    for (int i = 0; i < GOFanal.n; i++) {
-      gof->calcMean.push_back(
-          exp(log(GOFanal.Y[i]) - log(1 + pow(GOFanal.sd[i] / GOFanal.Y[i], 2.0)) / 2)
-      );
-      gof->calcSD.push_back(exp(sqrt(log(1.0 + pow(GOFanal.sd[i] / GOFanal.Y[i], 2.0)))));
-    }
-    for (int i = 0; i < GOFanal.n; i++) {
-      double log_mean = gof->estMean[i];
-      double alpha = pow(gof->estSD[i], 2);
-      gof->estMean[i] = exp(log_mean + alpha / 2.0);
-      gof->estSD[i] = sqrt((exp(alpha) - 1.0) * exp(2.0 * log_mean + alpha));
-      gof->res[i] = (sqrt(gof->size[i]) * (gof->obsMean[i] - gof->estMean[i]) / gof->estSD[i]);
-    }
-  } else {
-    for (int i = 0; i < GOFanal.n; i++) {
-      gof->calcMean.push_back(GOFanal.Y[i]);
-      gof->calcSD.push_back(GOFanal.sd[i]);
-    }
-  }
 
   double ebUpper, ebLower;
   for (int i = 0; i < GOFanal.n; i++) {

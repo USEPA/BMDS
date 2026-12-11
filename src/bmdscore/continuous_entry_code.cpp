@@ -530,11 +530,11 @@ double compute_normal_dof(
         );
       }
 
-      temp_block = Xd.block(0, 0, Xd.rows(), 3);
+      temp_block = Xd.leftCols(4);
       Xd = temp_block;
 
       pr = X_logPrior<IDPrior>(estimate, prior);
-      temp_block = pr.block(0, 0, 3, 3);
+      temp_block = pr.topLeftCorner(4, 4);
       pr = temp_block;
       if (fabs(pr.diagonal().array().sum()) == 0) {
         DOF = 4.0;
@@ -1251,7 +1251,7 @@ void estimate_ma_laplace(
   double temp = 0.0;
   double max_prob = -1.0 * std::numeric_limits<double>::infinity();
   for (int i = 0; i < MA->nmodels; i++) {
-    temp = b[i].MAP_ESTIMATE.rows() / 2 * log(2 * M_PI) - b[i].MAP +
+    temp = b[i].MAP_ESTIMATE.rows() / 2.0 * log(2 * M_PI) - b[i].MAP +
            0.5 * log(max(0.0, b[i].COV.determinant()));
 
     if (std::isfinite(temp)) {
@@ -1890,7 +1890,7 @@ void estimate_ma_MCMC(
   double temp = 0.0;
   double max_prob = -1.0 * std::numeric_limits<double>::infinity();
   for (int i = 0; i < MA->nmodels; i++) {
-    temp = b[i].MAP_ESTIMATE.rows() / 2 * log(2 * M_PI) - b[i].MAP +
+    temp = b[i].MAP_ESTIMATE.rows() / 2.0 * log(2 * M_PI) - b[i].MAP +
            0.5 * log(max(0.0, b[i].COV.determinant()));
     if (std::isfinite(temp)) {
       max_prob = temp > max_prob ? temp : max_prob;

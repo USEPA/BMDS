@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pytest
+from scipy.stats import lognorm
 
 import pybmds
 from pybmds.constants import BMDS_BLANK_VALUE, PriorClass, PriorDistribution
@@ -176,6 +177,48 @@ def test_dichotomous_multistage(ddataset2):
         # print(f"({degree}, {np.round(actual, 3).tolist()}, {round(result.fit.aic, 1)})")
         assert pytest.approx(bmd_values, abs=0.5) == actual
         assert pytest.approx(aic, abs=5.0) == result.fit.aic
+
+
+@pytest.mark.parametrize("background", [0.05, 0.4])
+def test_dichotomous_hill_probability_standard_errors(background):
+    doses = np.array([0, 0.1, 0.25, 0.5, 1, 2, 4, 8])
+    probability = background + (1 - background) * 0.8 * doses**2 / (1 + doses**2)
+    dataset = pybmds.DichotomousDataset(
+        doses=doses, ns=[1000] * len(doses), incidences=np.round(1000 * probability)
+    )
+    result = dichotomous.DichotomousHill(dataset).execute()
+    parameters = result.parameters
+    assert result.has_completed
+    assert not parameters.bounded[:2].any()
+    estimates = parameters.values[:2]
+    assert estimates == pytest.approx([background, 0.8], abs=0.01)
+    expected_se = estimates * (1 - estimates) * np.sqrt(parameters.cov.diagonal()[:2])
+    assert parameters.se[:2] == pytest.approx(expected_se)
+
+
+def test_bayesian_multistage_gof_degrees_of_freedom():
+    doses = np.linspace(0, 1, 9)
+    probability = 0.07 - 0.93 * np.expm1(-0.4 * doses - 1.5 * doses**2)
+    dataset = pybmds.DichotomousDataset(
+        doses=doses, ns=[100] * len(doses), incidences=np.round(100 * probability)
+    )
+    model = dichotomous.Multistage(dataset, dict(priors=PriorClass.bayesian, degree=2))
+    result = model.execute()
+    assert result.has_completed
+
+    background = result.parameters.values[0]
+    fitted = result.gof.expected / np.asarray(dataset.ns)
+    gradient = (1 - fitted[:, None]) * np.column_stack(
+        (np.full_like(doses, background), doses, doses**2)
+    )
+    weights = np.asarray(dataset.ns) / (fitted * (1 - fitted))
+    information = gradient.T @ (weights[:, None] * gradient)
+
+    _, prior_mean, prior_sd, _, _ = np.asarray(model.get_priors_list()).T
+    prior_variances = lognorm.var(s=prior_sd[1:], scale=np.exp(prior_mean[1:]))
+    prior_information = np.diag(1 / np.r_[prior_sd[0] ** 2, prior_variances])
+    model_df = np.trace(np.linalg.solve(information + prior_information, information))
+    assert result.gof.df == pytest.approx(len(doses) - model_df)
 
 
 def test_slope_factor(ddataset2):

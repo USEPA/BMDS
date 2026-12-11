@@ -382,7 +382,7 @@ void estimate_sm_laplace(
       );
 
       Xd = X_gradient<dich_multistageNC>(a.MAP_ESTIMATE, Y, D, DA->degree);
-      cv_t = X_cov<dich_multistageNC>(a.MAP_ESTIMATE, Y, D);
+      cv_t = X_cov<dich_multistageNC>(a.MAP_ESTIMATE, Y, D, DA->degree);
       pr = X_logPrior<IDPrior>(a.MAP_ESTIMATE, prior);
       pr = Xd.transpose() * cv_t * Xd + pr;
       Xd = Xd * pr.inverse() * Xd.transpose() * cv_t;
@@ -469,7 +469,7 @@ void estimate_ma_MCMC(
         res->models[i]->cov, res->models[i]->nparms, res->models[i]->nparms
     );
     Eigen::MatrixXd cov = transfer_mat;
-    temp = res->models[i]->nparms / 2 * log(2 * M_PI) - res->models[i]->max +
+    temp = res->models[i]->nparms / 2.0 * log(2 * M_PI) - res->models[i]->max +
            0.5 * log(max(0.0, cov.determinant()));
     if (isfinite(temp)) {
       max_prob = temp > max_prob ? temp : max_prob;
@@ -609,7 +609,7 @@ void estimate_ma_laplace(
         res->models[i]->cov, res->models[i]->nparms, res->models[i]->nparms
     );
     Eigen::MatrixXd cov = transfer_mat;
-    temp = res->models[i]->nparms / 2 * log(2 * M_PI) - res->models[i]->max +
+    temp = res->models[i]->nparms / 2.0 * log(2 * M_PI) - res->models[i]->max +
            0.5 * log(max(0.0, cov.determinant()));
 
     if (isfinite(temp)) {
