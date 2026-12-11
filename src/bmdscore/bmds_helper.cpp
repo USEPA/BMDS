@@ -3458,7 +3458,8 @@ static double estimateLogBridgeFactor(
 
 void bridge_sample(
     Eigen::MatrixXd &R, const Eigen::MatrixXd &mu, const struct fitInput *loudIn,
-    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative, long base_seed
+    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative,
+    long base_seed
 ) {
   int model_typ = getLoudModelType(loudIn->model, loudIn->dist, loudIn->datatype);
   ptr2 model_fun = choose_nonlinearity2(model_typ);
@@ -3864,9 +3865,8 @@ void fit_Loud(const struct fitInput *loudIn, struct fitResult *loudOut, long see
 
   Eigen::MatrixXd priorr = loudIn->priorr;
   std::vector<bool> isNegative(priorr.rows());
-  Eigen::VectorXd init = Eigen::VectorXd::Constant(
-      priorr.rows(), std::numeric_limits<double>::quiet_NaN()
-  );
+  Eigen::VectorXd init =
+      Eigen::VectorXd::Constant(priorr.rows(), std::numeric_limits<double>::quiet_NaN());
   Eigen::MatrixXd diag = Eigen::VectorXd::Constant(priorr.rows(), 1.0).asDiagonal();
   isNegative[0] = true;
   isNegative[1] = true;
@@ -6257,7 +6257,9 @@ LoudDoseGroups groupLoudObservations(const python_continuous_analysis &analysis)
 
   for (auto &[dose, responses] : groups) {
     if (responses.size() < 2) {
-      throw std::invalid_argument("Continuous individual LOUD requires at least two responses per dose");
+      throw std::invalid_argument(
+          "Continuous individual LOUD requires at least two responses per dose"
+      );
     }
     // Keep the order of sums and likelihood terms the same for every row permutation.
     std::sort(responses.begin(), responses.end());
@@ -6332,7 +6334,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   Eigen::VectorXd responses = Eigen::Map<const Eigen::VectorXd>(analysis.Y.data(), analysis.n);
   double max_dose = doses.maxCoeff();
   if (!doses.allFinite() || max_dose <= 0.0) {
-    throw std::invalid_argument("Continuous LOUD requires finite doses and a positive maximum dose");
+    throw std::invalid_argument("Continuous LOUD requires finite doses and a positive maximum dose"
+    );
   }
 
   LoudDoseStats low, high;
@@ -6366,7 +6369,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
   Y_post.col(0) = responses.segment(postStart, postSize);
   if (!individual) {
     Y_post.col(1) = Eigen::Map<const Eigen::VectorXd>(analysis.sd.data() + postStart, postSize);
-    Y_post.col(2) = Eigen::Map<const Eigen::VectorXd>(analysis.n_group.data() + postStart, postSize);
+    Y_post.col(2) =
+        Eigen::Map<const Eigen::VectorXd>(analysis.n_group.data() + postStart, postSize);
   }
 
   // fits

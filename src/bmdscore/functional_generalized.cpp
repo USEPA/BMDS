@@ -1107,7 +1107,9 @@ Eigen::MatrixXd transformed_slice_sampler_cpp3(
   double cut = 0.0;
   double W = 0.0;
   double Wnew = 0.0;
-  std::unique_ptr<gsl_rng, decltype(&gsl_rng_free)> rng(gsl_rng_alloc(gsl_rng_default), gsl_rng_free);
+  std::unique_ptr<gsl_rng, decltype(&gsl_rng_free)> rng(
+      gsl_rng_alloc(gsl_rng_default), gsl_rng_free
+  );
   gsl_rng* r = rng.get();
   gsl_rng_set(r, seed);
 
@@ -1218,7 +1220,9 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
   double cut = 0.0;
   double W = 0.0;
   double Wnew = 0.0;
-  std::unique_ptr<gsl_rng, decltype(&gsl_rng_free)> rng(gsl_rng_alloc(gsl_rng_default), gsl_rng_free);
+  std::unique_ptr<gsl_rng, decltype(&gsl_rng_free)> rng(
+      gsl_rng_alloc(gsl_rng_default), gsl_rng_free
+  );
   gsl_rng* r = rng.get();
   gsl_rng_set(r, seed);
 
