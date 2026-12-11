@@ -535,7 +535,8 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
 void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *bmdsRes);
 
 void bmdsConvertSStat(
-    struct continuous_analysis *ca, struct continuous_analysis *newCA, bool clean
+    struct continuous_analysis *ca, struct continuous_analysis *newCA, bool clean,
+    Eigen::MatrixXd *logStats = nullptr
 );
 
 void calcTestsOfInterest(struct continuous_AOD *aod);

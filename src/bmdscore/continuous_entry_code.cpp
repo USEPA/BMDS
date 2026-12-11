@@ -530,11 +530,11 @@ double compute_normal_dof(
         );
       }
 
-      temp_block = Xd.block(0, 0, Xd.rows(), 3);
+      temp_block = Xd.leftCols(4);
       Xd = temp_block;
 
       pr = X_logPrior<IDPrior>(estimate, prior);
-      temp_block = pr.block(0, 0, 3, 3);
+      temp_block = pr.topLeftCorner(4, 4);
       pr = temp_block;
       if (fabs(pr.diagonal().array().sum()) == 0) {
         DOF = 4.0;

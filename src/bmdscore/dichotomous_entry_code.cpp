@@ -382,7 +382,7 @@ void estimate_sm_laplace(
       );
 
       Xd = X_gradient<dich_multistageNC>(a.MAP_ESTIMATE, Y, D, DA->degree);
-      cv_t = X_cov<dich_multistageNC>(a.MAP_ESTIMATE, Y, D);
+      cv_t = X_cov<dich_multistageNC>(a.MAP_ESTIMATE, Y, D, DA->degree);
       pr = X_logPrior<IDPrior>(a.MAP_ESTIMATE, prior);
       pr = Xd.transpose() * cv_t * Xd + pr;
       Xd = Xd * pr.inverse() * Xd.transpose() * cv_t;
