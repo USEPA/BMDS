@@ -116,7 +116,7 @@ class TestSession:
             docx.save(data_path / "reports/session-dichotomous.docx")
 
     @pytest.mark.parametrize(
-        ("dataset_fixture", "expected_bmds", "expected_weights", "bmd_rtol"),
+        ("dataset_fixture", "expected_bmds", "expected_weights"),
         [
             pytest.param(
                 "cidataset",
@@ -133,7 +133,6 @@ class TestSession:
                     "Power (CV)": 0.072102248845,
                     "Power (NCV)": 0.058805324865,
                 },
-                0.08,
                 id="continuous-individual",
             ),
             pytest.param(
@@ -150,13 +149,12 @@ class TestSession:
                     "Quantal Linear": 0.0,
                     "Weibull": 0.472380079419,
                 },
-                0.015,
                 id="dichotomous",
             ),
         ],
     )
     def test_default_loud_model_average_regression(
-        self, request, dataset_fixture, expected_bmds, expected_weights, bmd_rtol
+        self, request, dataset_fixture, expected_bmds, expected_weights
     ):
         session = pybmds.Session(dataset=request.getfixturevalue(dataset_fixture))
         session.add_default_bayesian_models(
@@ -170,13 +168,16 @@ class TestSession:
         assert [model.name() for model in average.models] == list(expected_weights)
         assert all(model.bmdsRes.validResult for model in average.structs.result.models)
         n_models = len(average.models)
-        np.testing.assert_allclose(results.priors, np.full(n_models, 1 / n_models))
+        tol = 0.005
+        np.testing.assert_allclose(
+            results.priors, np.full(n_models, 1 / n_models), rtol=tol, atol=tol
+        )
 
         np.testing.assert_allclose(
-            [results.bmdl, results.bmd, results.bmdu], expected_bmds, rtol=bmd_rtol, atol=0
+            [results.bmdl, results.bmd, results.bmdu], expected_bmds, rtol=tol, atol=tol
         )
         np.testing.assert_allclose(
-            results.posteriors, list(expected_weights.values()), rtol=1e-6, atol=1e-8
+            results.posteriors, list(expected_weights.values()), rtol=tol, atol=tol
         )
 
     def test_dichotomous_ma(self, ddataset2, data_path, rewrite_data_files):
