@@ -7290,8 +7290,14 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   // fixedLSC defined to be consistent between models
   if (pyAnal->LSC_type == 2) {  // control group mean
     sijfixed = smean1;
-  } else {  // overall mean or no LSC
+  } else if (pyAnal->LSC_type == 1) {  // overall mean or no LSC
     sijfixed = smean;
+  } else {
+    sijfixed = 0.0;
+    std::fill(Lsc.begin(), Lsc.end(), 0.0);
+    smin = 0.0;
+    smax = 0.0;
+    smean = 0.0;
   }
   pyRes->fixedLSC = sijfixed;
 
@@ -7356,9 +7362,12 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       tmpy[1] += W * x;
     }
     tmpvcv(1, 0) = tmpvcv(0, 1);
-    pyRes->parms[0] = ymin + 0.001;  // in case ymin=0
 
-    if (!Spec[0] && !Spec[1]) {
+    if (!Spec[0]) {
+      pyRes->parms[0] = ymin + 0.001;  // in case ymin=0
+    }
+
+    if (!Spec[1] && !Spec[4]) {
       if (tmpvcv.determinant() > 0) {
         Eigen::Matrix2d invtmpvcv = tmpvcv.inverse();
         pyRes->parms[1] = invtmpvcv(0, 0) * tmpy[0] + invtmpvcv(0, 1) * tmpy[1];
@@ -7369,19 +7378,30 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       }
     }
 
-    if (pyRes->parms[4] < pyAnal->prior[4]) {
+    if (!Spec[4] && pyRes->parms[4] < pyAnal->prior[4]) {
       pyRes->parms[4] = 1.0001;
     }
 
-    // setup log-logistic model
+    // initialize unfixed parameters preserving user-specified values when Spec[i] == true
+    if (!Spec[2]) pyRes->parms[2] = 0.0;
+    if (!Spec[3]) pyRes->parms[3] = 0.0;
+    for (int i = 5; i < pyRes->nparms; i++) {
+      if (!Spec[i]) {
+        pyRes->parms[i] = 0.0;
+      }
+    }
+
+    // save user-specified fixed values so Pass 1/2 temporary zeros can restore them
+    std::vector<double> pUserFixed = pyRes->parms;
+
+    // This first pass has theta1 p[2], theta2 p[3], and phis fixed to zero
+    pyRes->parms[2] = 0.0;
+    pyRes->parms[3] = 0.0;
     for (int i = 5; i < pyRes->nparms; i++) {
       pyRes->parms[i] = 0.0;
     }
-    pyRes->parms[2] = pyRes->parms[3] = 0.0;
 
-    // simple non-nested log-logistic model
-
-    // This first pass has theta1 p[2] and theta2 p[3] fixed to zero
+    // Pass 1: simple non-nested log-logistic model
     objData.Ls = Ls;
     objData.Xi = Xi;
     objData.Xg = Xg;
@@ -7406,8 +7426,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       objData.Spec[i] = true;
     }
 
-    std::vector<double> pBak = pyRes->parms;
-
     double retVal = opt_nlogistic(pyRes->parms, &objData);
 
     if (retVal < 0) return;  // return with validResult = false
@@ -7422,11 +7440,11 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     if (count < ngrp && pyAnal->ILC_type != 0) {
       // leave theta1 and theta2 = 0.0;
       for (int i = 5; i < pyRes->nparms; i++) {
-        // set back to original parms
-        // if (SpBak[i] == 0){
-        // pyRes->parms[i] = 0.01;
-        pyRes->parms[i] = pBak[i];
-        //}
+        if (Spec[i]) {
+          pyRes->parms[i] = pUserFixed[i];
+        } else {
+          pyRes->parms[i] = 0.01;
+        }
       }
       for (int i = 5; i < pyRes->nparms; i++) {
         pyRes->parms[i] = pyRes->parms[i] / (1 - pyRes->parms[i]);  // Phi --> Psi
@@ -7435,35 +7453,45 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       objData.Spec = Spec;
       objData.Spec[THETA1_INDEX] = true;
       objData.Spec[THETA2_INDEX] = true;
-      // pass 2 has thetas set to zero
 
-      // allow to continue even if retVal < 0
       retVal = opt_nlogistic(pyRes->parms, &objData);
+      if (retVal < 0) return;
 
       // Transform parameters to "external" form
       for (int i = 5; i < pyRes->nparms; i++) {
         pyRes->parms[i] = pyRes->parms[i] / (1 + pyRes->parms[i]);  // Psi --> Phi
       }
 
-      // When theta1 ==0, internal and external forms for alpha are the same,
-      // so we do not need to back transform p[0]
+    } else {
+      // Restore any user-specified fixed phi values when pass 2 is skipped
+      for (int i = 5; i < pyRes->nparms; i++) {
+        if (Spec[i]) {
+          pyRes->parms[i] = pUserFixed[i];
+        }
+      }
     }
 
-    // Finally, get starting values for Thetas
-    for (int i = 2; i <= 3; i++) {
-      // if not set
-      pyRes->parms[i] = 0.0;
+    // Pass 3: full model fit with thetas
+    if (Spec[2]) {
+      pyRes->parms[2] = pUserFixed[2];
+    } else {
+      pyRes->parms[2] = 0.0;
     }
 
-    // Fit the model
+    if (Spec[3]) {
+      pyRes->parms[3] = pUserFixed[3];
+    } else {
+      pyRes->parms[3] = 0.0;
+    }
 
     // Transform the parameters to the "internal" form
     for (int i = 5; i < pyRes->nparms; i++) {
       pyRes->parms[i] = pyRes->parms[i] / (1 - pyRes->parms[i]);  // Phi --> Psi
     }
 
+    double sdif = smax - smin;
     double junk3;
-    if (Spec[0] == Spec[2]) {
+    if (Spec[0] == Spec[2] && sdif > 0.0) {
       junk1 = pyRes->parms[0];
       junk3 = pyRes->parms[2];
       pyRes->parms[0] = junk1 + smin * junk3;
@@ -7473,17 +7501,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     // ML fit and return log-likelihood value
     objData.Spec = Spec;
 
-    for (int i = 0; i < pyRes->nparms; i++) {
-      if (Spec[i]) {
-        pyRes->parms[i] = 0.0;
-      }
+    if (!Spec[4]) {
+      pyRes->parms[4] = 1.0001;
     }
-
-    //    if (pyRes->parms[4] <= pyAnal->prior[4]) {
-    pyRes->parms[4] = 1.0001;
-    //    }
     objData.tol = 1e-12;
     retVal = opt_nlogistic(pyRes->parms, &objData);
+    if (retVal < 0) return;
+
     objData.BMD_lk = objData.xlk;  // save BMD likelihood
     pyRes->LL = objData.xlk;
 
@@ -7492,15 +7516,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       pyRes->parms[i] = pyRes->parms[i] / (1 + pyRes->parms[i]);
     }
 
-    double sdif = smax - smin;
-    if (Spec[0] == Spec[2]) {
+    if (Spec[0] == Spec[2] && sdif > 0.0) {
       junk1 = pyRes->parms[0];
       junk3 = pyRes->parms[2];
       pyRes->parms[0] = (smax * junk1 - smin * junk3) / sdif;
       pyRes->parms[2] = (junk3 - junk1) / sdif;
     }
 
-    // TODO:  check retVal to make sure convergence was achieved
     if (retVal > 0) {
       pyRes->validResult = true;
       pyRes->bmdsRes.validResult = true;
@@ -7523,10 +7545,9 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     double tmp1 = 0.0;
     double tmp2 = 0.0;
     double ymin = 1.0;
+    double rhoInit = Spec[4] ? pyRes->parms[4] : 1.001;
     if (!Spec[4]) {
-      pyRes->parms[4] = 1.001;
-    } else {
-      pyRes->parms[4] = 0.0;
+      pyRes->parms[4] = rhoInit;
     }
     for (int i = 0; i < ngrp; i++) {
       W = tmpYp[i] / (tmpYp[i] + tmpYn[i]);
@@ -7539,24 +7560,40 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       tmp2 += W;
     }
 
-    pyRes->parms[0] = ymin + 0.001;  // in case ymin = 0
-    pyRes->parms[1] = tmp2 / tmp1;
+    if (!Spec[0]) {
+      pyRes->parms[0] = ymin + 0.001;  // in case ymin = 0
+    }
+    if (!Spec[1]) {
+      pyRes->parms[1] = (tmp1 > 0.0) ? (tmp2 / tmp1) : 1.0;
+    }
 
     // setup nctr model
     for (int i = 5; i < pyRes->nparms; i++) {
-      Spec[i] = true;
       pyRes->parms[i] = 0.0;
     }
-    Spec[2] = true;
-    Spec[3] = true;
+    // initialize unfixed parameters and preserve user-specified values when Spec[i] == true
+    if (!Spec[2]) pyRes->parms[2] = 0.0;
+    if (!Spec[3]) pyRes->parms[3] = 0.0;
+    for (int i = 5; i < pyRes->nparms; i++) {
+      if (!Spec[i]) {
+        pyRes->parms[i] = 0.0;
+      }
+    }
+
+    // save user-specified fixed values so Pass 1/2 temporary zeros can restore them
+    std::vector<double> pUserFixed = pyRes->parms;
+
+    // Temporarily hold theta1, theta2, and phis at 0.0 for Pass 1 simple model
     pyRes->parms[2] = 0.0;
     pyRes->parms[3] = 0.0;
-
-    //    //this seems to be unset.  Try tmp setting to zero.  May need to change
-    //    pyRes->parms[4] = 0.0;
+    for (int i = 5; i < pyRes->nparms; i++) {
+      pyRes->parms[i] = 0.0;
+    }
 
     // scale starting values by max dose level
-    pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
+    if (!Spec[1]) {
+      pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
+    }
 
     objData.Ls = Ls;
     objData.Xi = Xi;
@@ -7577,6 +7614,11 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     objData.tol = 1e-8;
     objData.prior = pyAnal->prior;
     objData.Spec = Spec;
+    objData.Spec[THETA1_INDEX] = true;
+    objData.Spec[THETA2_INDEX] = true;
+    for (int i = PHISTART; i < pyRes->nparms; i++) {
+      objData.Spec[i] = true;
+    }
 
     std::vector<double> pBak = pyRes->parms;
 
@@ -7585,13 +7627,14 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     if (retVal < 0) return;  // return with validResult = false
 
     // Unscale parameter estimates by max dose level
-    pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
+    if (!Spec[1]) {
+      pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
+    }
 
     // Now alpha p[0], beta p[1], and rho[4] contain starting estimates
-    // Second, get initial values for Phi's
+    // Second pass, get initial values for Phi's
     int count = 0;
     for (int i = PHISTART; i < pyRes->nparms; i++) {
-      Spec[i] = false;  // this would only be true if we begin allowing user specified values
       if (Spec[i]) count++;
     }
 
@@ -7599,14 +7642,14 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     if (count < ngrp && pyAnal->ILC_type != 0) {
       // leave theta1 and theta2 = 0.0;
       for (int i = 5; i < pyRes->nparms; i++) {
-        // set back to original parms
-        // pyRes->parms[i] = pBak[i];
-        // if (Spec[i] == 0){
-        pyRes->parms[i] = 0.01;
-        //}
+        if (Spec[i]) {
+          pyRes->parms[i] = pUserFixed[i];
+        } else {
+          pyRes->parms[i] = 0.01;
+        }
       }
       for (int i = 5; i < pyRes->nparms; i++) {
-        pyRes->parms[i] = pyRes->parms[i] / (1 - pyRes->parms[i]);  // Phi --> Psi
+        pyRes->parms[i] = pyRes->parms[i] / (1.0 - pyRes->parms[i]);  // Phi --> Psi
       }
 
       objData.Spec = Spec;
@@ -7615,13 +7658,18 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       // pass 2 has thetas set to zero
 
       // scale starting values by max dose level
-      pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
+      if (!Spec[1]) {
+        pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
+      }
 
       // allow to continue even if retVal < 0
       retVal = opt_nctr(pyRes->parms, &objData);
+      if (retVal < 0) return;
 
       // Unscale parameter estimates by max dose level
-      pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
+      if (!Spec[1]) {
+        pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
+      }
 
       // Transform parameters to "external" form
       for (int i = 5; i < pyRes->nparms; i++) {
@@ -7630,80 +7678,117 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 
       // When theta1 ==0, internal and external forms for alpha are the same,
       // so we do not need to back transform p[0]
+    } else {
+      // Restore any user-specified fixed Phi values when Pass 2 is skipped
+      for (int i = 5; i < pyRes->nparms; i++) {
+        if (Spec[i]) {
+          pyRes->parms[i] = pUserFixed[i];
+        }
+      }
     }
+
+    // Restore user-specified fixed Theta values before Pass 3
+    if (Spec[2]) pyRes->parms[2] = pUserFixed[2];
+    if (Spec[3]) pyRes->parms[3] = pUserFixed[3];
 
     // Find strating values for theta1 and theta2 but also make sure they stay within the
     // constraint.
-    objData.Spec[THETA1_INDEX] = false;
-    objData.Spec[THETA2_INDEX] = false;
-    double meanX = 0.0;
-    double meanY = 0.0;
-    double sumXY = 0.0;
-    double sumX2 = 0.0;
+    objData.Spec = Spec;
 
-    std::vector<double> newLsc(Nobs, 0.0);
-    std::vector<double> newX(Nobs, 0.0);
-    std::vector<double> newY(Nobs, 0.0);
+    if (!Spec[2] || !Spec[3]) {
+      double meanX = 0.0;
+      double meanY = 0.0;
+      double sumXY = 0.0;
+      double sumX2 = 0.0;
 
-    for (int i = 0; i < Nobs; i++) {
-      newLsc[i] = Lsc[i] - smean;
-      newX[i] = pow(Xi[i], pyRes->parms[4]);
-      if (newLsc[i] == 0) {
-        newLsc[i] = 1e-8;
+      std::vector<double> newLsc(Nobs, 0.0);
+      std::vector<double> newX(Nobs, 0.0);
+      std::vector<double> newY(Nobs, 0.0);
+
+      for (int i = 0; i < Nobs; i++) {
+        newLsc[i] = Lsc[i] - smean;
+        newX[i] = pow(Xi[i], pyRes->parms[4]);
+        if (newLsc[i] == 0) {
+          newLsc[i] = 1e-8;
+        }
+        if (Yn[i] > 0) {
+          newY[i] = (-1 * log(1 - Yp[i] / (Yp[i] + Yn[i])) - pyRes->parms[0] -
+                     pyRes->parms[1] * newX[i]) /
+                    newLsc[i];
+        } else {
+          newY[i] = (-1 * log(1e-8) - pyRes->parms[0] - pyRes->parms[1] * newX[i]) / newLsc[i];
+        }
+        meanX += newX[i];
+        meanY += newY[i];
+        sumXY += newX[i] * newY[i];
+        sumX2 += pow(newX[i], 2);
       }
-      if (Yn[i] > 0) {
-        newY[i] =
-            (-1 * log(1 - Yp[i] / (Yp[i] + Yn[i])) - pyRes->parms[0] - pyRes->parms[1] * newX[i]) /
-            newLsc[i];
-      } else {
-        newY[i] = (-1 * log(1e-8) - pyRes->parms[0] - pyRes->parms[1] * newX[i]) / newLsc[i];
+      meanX = meanX / Nobs;
+      meanY = meanY / Nobs;
+      double denomX = sumX2 - Nobs * pow(meanX, 2);
+      double initTheta2 = (fabs(denomX) > 1e-12) ? ((sumXY - Nobs * meanX * meanY) / denomX) : 0.0;
+      double initTheta1 = meanY - initTheta2 * meanX;
+
+      if (!Spec[2]) {
+        pyRes->parms[2] = initTheta1;
+        if (smax > 0.0 && pyRes->parms[2] < (-1.0 * pyRes->parms[0] / smax)) {
+          pyRes->parms[2] = (-1.0 * pyRes->parms[0] / smax) + 1e-8;
+        }
       }
-      meanX += newX[i];
-      meanY += newY[i];
-      sumXY += newX[i] * newY[i];
-      sumX2 += pow(newX[i], 2);
-    }
-    meanX = meanX / Nobs;
-    meanY = meanY / Nobs;
-    pyRes->parms[3] = (sumXY - Nobs * meanX * meanY) / (sumX2 - Nobs * pow(meanX, 2));
-    pyRes->parms[2] = meanY - pyRes->parms[3] * meanX;
-    if (pyRes->parms[2] < (-1 * pyRes->parms[0] / smax)) {
-      pyRes->parms[2] = (-1 * pyRes->parms[0] / smax) + 1e-8;
-    }
-    if (pyRes->parms[3] < (-1 * pyRes->parms[1] / smax)) {
-      pyRes->parms[3] = (-1 * pyRes->parms[1] / smax) + 1e-8;
+
+      if (!Spec[3]) {
+        pyRes->parms[3] = initTheta2;
+        if (smax > 0.0 && pyRes->parms[3] < (-1.0 * pyRes->parms[1] / smax)) {
+          pyRes->parms[3] = (-1.0 * pyRes->parms[1] / smax) + 1e-8;
+        }
+      }
     }
 
     // Transform the parameters to the internal form
     for (int i = 5; i < pyRes->nparms; i++) {
       pyRes->parms[i] = pyRes->parms[i] / (1 - pyRes->parms[i]);
     }
-    for (int i = 2; i < 4; i++) {
-      if (pyRes->parms[i - 2] > 0) {
-        pyRes->parms[i] = pyRes->parms[i] / pyRes->parms[i - 2];
+
+    // only divide theta1 by alpha when alpha is estimated (!Spec[0])
+    if (!Spec[0] && pyRes->parms[0] == 0.0) {
+      if (pyRes->parms[0] > 0.0) {
+        pyRes->parms[2] = pyRes->parms[2] / pyRes->parms[0];
       } else {
-        pyRes->parms[i] = 0;
+        pyRes->parms[2] = 0.0;
       }
     }
 
-    // objData.Ls = newLs;
+    if (!Spec[1] && pyRes->parms[1] > 0.0) {
+      pyRes->parms[3] = pyRes->parms[3] / pyRes->parms[1];
+    } else {
+      pyRes->parms[3] = 0.0;
+    }
 
-    // Scale starting values by max dose level
-    pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
+    // Scale beta by max dose level (only if beta is not fixed)
+    if (!Spec[1]) {
+      pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
+    }
 
+    objData.tol = 1e-12;
     retVal = opt_nctr(pyRes->parms, &objData);
+    if (retVal < 0) return;
 
     objData.BMD_lk = objData.xlk;  // save BMD likelihood
     pyRes->LL = objData.xlk;
 
-    pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
+    if (!Spec[1]) {
+      pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
+    }
 
     // Transform the parameters to the external form
     for (int i = 5; i < pyRes->nparms; i++) {
       pyRes->parms[i] = pyRes->parms[i] / (1 + pyRes->parms[i]);  // Psi --> Phi
     }
-    for (int i = 2; i < 4; i++) {
-      pyRes->parms[i] = pyRes->parms[i] * pyRes->parms[i - 2];  //(theta/alpha) -> theta;
+    if (!(Spec[0] && pyRes->parms[0] == 0.0)) {
+      pyRes->parms[2] = pyRes->parms[2] * pyRes->parms[0];  // (theta1/alpha) -> theta1
+    }
+    if (!(Spec[1] && pyRes->parms[1] == 0.0)) {
+      pyRes->parms[3] = pyRes->parms[3] * pyRes->parms[1];  // (theta2/beta) -> theta2
     }
 
     // compute Hessian
@@ -7725,13 +7810,31 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     vcv.row(i) = Eigen::VectorXd::Map(&vcv_tmp[i][0], vcv_tmp[i].size());
   }
 
-  std::vector<double> lowerBound(pyAnal->prior.begin(), pyAnal->prior.begin() + pyRes->nparms);
-  std::vector<double> upperBound(pyAnal->prior.begin() + pyRes->nparms, pyAnal->prior.end());
+  int nparm_prior = pyAnal->prior.size() / 2;
+  std::vector<double> lowerBound(pyRes->nparms, 0.0);
+  std::vector<double> upperBound(pyRes->nparms, 0.0);
+  for (int i = 0; i < pyRes->nparms; i++) {
+    int priorIdx = (i < 5) ? i : 5;
+    lowerBound[i] = pyAnal->prior[priorIdx];
+    upperBound[i] = pyAnal->prior[nparm_prior + priorIdx];
+  }
 
   // TODO:  make sure this catches all parms in Spec vector
-  int numBounded = checkForBoundedParms(
+  // this sets bmdsRes.bounded
+  checkForBoundedParms(
       pyRes->nparms, &pyRes->parms[0], &lowerBound[0], &upperBound[0], &pyRes->bmdsRes
   );
+
+  int numBounded = 0;
+  // this now counts bmdsRes.bounded
+  for (int i = 0; i < pyRes->nparms; i++) {
+    if (Spec[i]) {
+      pyRes->bmdsRes.bounded[i] = true;
+    }
+    if (pyRes->bmdsRes.bounded[i]) {
+      numBounded++;
+    }
+  }
 
   // remove rows and columns of vcv that correspond to bounded parms
   for (int i = 0; i < pyRes->nparms; i++) {
@@ -7762,13 +7865,14 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     inv_vcv = red_vcv.inverse();
     int j = 0;
     for (int i = 0; i < pyRes->nparms; i++) {
-      if (!pyRes->bmdsRes.bounded[i] && inv_vcv(j, j) > 0) {
-        pyRes->bmdsRes.stdErr[i] = sqrt(inv_vcv(j, j));
+      if (!pyRes->bmdsRes.bounded[i]) {
+        if (j < inv_vcv.rows() && inv_vcv(j, j) > 0.0) {
+          pyRes->bmdsRes.stdErr[i] = sqrt(inv_vcv(j, j));
+        } else {
+          pyRes->bmdsRes.stdErr[i] = BMDS_MISSING;
+        }
         j++;
       } else {
-        if (j < (inv_vcv.rows() - 1) && inv_vcv(j, j) < 0) {
-          j++;
-        }
         pyRes->bmdsRes.stdErr[i] = BMDS_MISSING;
       }
     }
@@ -7805,7 +7909,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     df -= numBounded;
   }
   double pv;
-  if (dev < 0.0) {
+  if (!std::isfinite(dev) || dev < 0.0) {
     pv = BMDS_MISSING;
   } else {
     if (df > 0) {
@@ -8462,21 +8566,26 @@ void NCTR_vcv(
     std::vector<std::vector<double>> &vcv
 ) {
   double tmp;
-  int jvar;
-
   std::vector<bool> Spec = objData->Spec;
-  double smin = objData->smin;
-  double smax = objData->smax;
   objData->isBMDL = false;
 
-  std::vector<double> ptemp = p;
+  double xmax = 0.0;
+  for (size_t i = 0; i < objData->Xi.size(); i++) {
+    if (objData->Xi[i] > xmax) xmax = objData->Xi[i];
+  }
+  if (xmax <= 0.0) xmax = 1.0;
 
-  //  if (Spec[0] == Spec[2]) {
-  //    double junk1 = ptemp[0];
-  //    double junk3 = ptemp[2];
-  //    ptemp[0] = junk1 + smin * junk3;
-  //    ptemp[2] = junk1 + smax * junk3;
-  //  }
+  std::vector<double> ptemp = p;
+  // keep ptemp[5..nparm-1] in external phi form to match NCTR_grad
+  if (!Spec[0] && ptemp[0] == 0.0) {
+    ptemp[2] = (ptemp[0] > 0.0) ? (ptemp[2] / ptemp[0]) : 0.0;
+  }
+  if (!Spec[1] && ptemp[1] == 0.0) {
+    ptemp[3] = (ptemp[1] > 0.0) ? (ptemp[3] / ptemp[1]) : 0.0;
+  }
+  if (!Spec[1]) {
+    ptemp[1] = ptemp[1] * pow(xmax, ptemp[4]);  // scale beta by xmax^rho to match NCTR_probs
+  }
 
   // Get a value of h for each parameter
   double hrat = pow(1.0e-16, 0.333333);
@@ -8488,35 +8597,27 @@ void NCTR_vcv(
     if (fabs(ptemp[i]) > 1.0e-7) {
       h[i] = hrat * fabs(ptemp[i]);
       tmp = ptemp[i] + h[i];
-      h[i] = tmp - ptemp[i];  /// WHY????
+      h[i] = tmp - ptemp[i];
     } else {
       h[i] = hrat;
     }
   }
 
   std::vector<double> saveParms = ptemp;
-  int ivar = 0;
-  int nvar = 0;
-
-  for (int i = 0; i < ptemp.size(); i++) {
+  for (size_t i = 0; i < ptemp.size(); i++) {
     if (i > 0) saveParms[i - 1] = ptemp[i - 1];
     if (!Spec[i]) {
-      nvar++;
       saveParms[i] = ptemp[i] + h[i];
       NCTR_grad(saveParms, objData, gradp);
       saveParms[i] = ptemp[i] - h[i];
       NCTR_grad(saveParms, objData, gradm);
       // Now compute the 2nd derivative
-      jvar = 0;
-      for (int j = 0; j < ptemp.size(); j++) {
+      for (size_t j = 0; j < ptemp.size(); j++) {
         if (!Spec[j]) {
-          vcv[ivar][jvar] = -(gradp[jvar] - gradm[jvar]) / (2.0 * h[i]);
-          jvar++;
+          vcv[i][j] = -(gradp[j] - gradm[j]) / (2.0 * h[i]);
         }
       }
     }
-    ivar++;
-    nvar++;
   }
 }
 
@@ -8534,7 +8635,7 @@ void Nlogist_vcv(
 
   std::vector<double> ptemp = p;
 
-  if (Spec[0] == Spec[2]) {
+  if (Spec[0] == Spec[2] && (smax - smin) > 0.0) {
     double junk1 = ptemp[0];
     double junk3 = ptemp[2];
     ptemp[0] = junk1 + smin * junk3;
@@ -8558,28 +8659,28 @@ void Nlogist_vcv(
   }
 
   std::vector<double> saveParms = ptemp;
-  int ivar = 0;
-  int nvar = 0;
+  // int ivar = 0;
+  // int nvar = 0;
 
   for (int i = 0; i < ptemp.size(); i++) {
     if (i > 0) saveParms[i - 1] = ptemp[i - 1];
     if (!Spec[i]) {
-      nvar++;
+      // nvar++;
       saveParms[i] = ptemp[i] + h[i];
       Nlogist_grad(saveParms, objData, gradp);
       saveParms[i] = ptemp[i] - h[i];
       Nlogist_grad(saveParms, objData, gradm);
       // Now compute the 2nd derivative
-      jvar = 0;
+      // jvar = 0;
       for (int j = 0; j < ptemp.size(); j++) {
         if (!Spec[j]) {
-          vcv[ivar][jvar] = -(gradp[jvar] - gradm[jvar]) / (2.0 * h[i]);
-          jvar++;
+          vcv[i][j] = -(gradp[j] - gradm[j]) / (2.0 * h[i]);
+          // jvar++;
         }
       }
     }
-    ivar++;
-    nvar++;
+    // ivar++;
+    // nvar++;
   }
 }
 
@@ -8627,52 +8728,77 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
   std::vector<bool> Spec = objData->Spec;
   int nparm_prior = objData->prior.size() / 2;
 
-  bool fail = true;
-  double minf;
-  // start with hardcoded parameter limits
-  // will move these to header
-  double slopeUpperBound = 18.0;
+  double minf = 0.0;
   int nparm = p.size();
-
-  std::vector<double> pbak = p;
 
   std::vector<double> lb(nparm);
   std::vector<double> ub(nparm);
-  // alpha
-  lb[0] = objData->prior[0];            // 0.0;
-  ub[0] = objData->prior[nparm_prior];  // 1.0;
-  // beta
-  lb[1] = objData->prior[1];                //-1.0*DBL_MAX;
-  ub[1] = objData->prior[nparm_prior + 1];  // DBL_MAX;
-  // theta1
-  lb[2] = objData->prior[2];  // 0.0;
-  if (Spec[2]) {
-    ub[2] = 0.0;
+  // alpha (p[0])
+  if (Spec[0]) {
+    lb[0] = p[0];
+    ub[0] = p[0];
   } else {
-    ub[2] = objData->prior[nparm_prior + 2];  // 1.0;
+    lb[0] = objData->prior[0];            // 0.0;
+    ub[0] = objData->prior[nparm_prior];  // 1.0;
   }
-  // theta2
+  // beta (p[1])
+  if (Spec[1]) {
+    lb[1] = p[1];
+    ub[1] = p[1];
+  } else {
+    lb[1] = objData->prior[1];                //-1.0*DBL_MAX;
+    ub[1] = objData->prior[nparm_prior + 1];  // DBL_MAX;
+  }
+  // theta1 (p[2])
+  if (Spec[2]) {
+    lb[2] = p[2];
+    ub[2] = p[2];
+  } else if (Spec[0] == Spec[2]) {
+    lb[2] = objData->prior[2];                // 0.0;
+    ub[2] = objData->prior[nparm_prior + 2];  // 1.0;
+  } else {
+    // alpha is fixed p[0]; ensure 0 <= p[0] + theta1 * Ls[i] <=1 across all [smin, smax]
+    double t1_lb = -DBL_MAX;
+    double t1_ub = DBL_MAX;
+    if (objData->smax > 0.0) {
+      t1_lb = std::max(t1_lb, -p[0] / objData->smax);
+      t1_ub = std::min(t1_ub, (1.0 - p[0]) / objData->smax);
+    }
+    if (objData->smin < 0.0) {
+      t1_lb = std::max(t1_lb, (1.0 - p[0]) / objData->smin);
+      t1_ub = std::min(t1_ub, -p[0] / objData->smin);
+    }
+    lb[2] = (t1_lb > -DBL_MAX) ? t1_lb : 0.0;
+    ub[2] = (t1_ub < DBL_MAX) ? t1_ub : 1.0;
+  }
+  // theta2 (p[3])
   if (Spec[3]) {
-    lb[3] = 0.0;
-    ub[3] = 0.0;
+    lb[3] = p[3];
+    ub[3] = p[3];
   } else {
     lb[3] = objData->prior[3];                //-1.0*DBL_MAX;
     ub[3] = objData->prior[nparm_prior + 3];  // DBL_MAX;
   }
-  // rho
-  lb[4] = objData->prior[4];                // 0.0/1.0 (unrestricted/restricted)
-  ub[4] = objData->prior[nparm_prior + 4];  // slopeUpperBound;
-  // phi(s)
+  // rho (p[4])
+  if (Spec[4]) {
+    lb[4] = p[4];
+    ub[4] = p[4];
+  } else {
+    lb[4] = objData->prior[4];                // 0.0/1.0 (unrestricted/restricted)
+    ub[4] = objData->prior[nparm_prior + 4];  // slopeUpperBound;
+  }
+  // phi(s) (p[5...nparm-1])
   for (int i = 5; i < nparm; i++) {
-    lb[i] = objData->prior[5];  // 0.0;
     if (Spec[i]) {
-      ub[i] = 0.0;
+      lb[i] = p[i];
+      ub[i] = p[i];
     } else {
+      lb[i] = objData->prior[5];                // 0.0;
       ub[i] = objData->prior[nparm_prior + 5];  // DBL_MAX;
     }
   }
 
-  int result;
+  int result = nlopt::FAILURE;
 
   nlopt::opt opt(nlopt::LN_AUGLAG, nparm);
 
@@ -8698,24 +8824,23 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
   //	alpha + theta1*rij >=0
   //	alpha + theta1*rij < 1
 
-  if (Spec[0] == Spec[3]) {
-    // set inequality constraint alpha + Theta1*Sij>=0
-    // inequality restraint not compatible with LD_LBFGS
-    // opt= nlopt::opt(nlopt::LD_SLSQP, nparm);
-    opt.add_inequality_constraint(nestedInequalityConstraint, &objData, 1e-8);
+  // if (Spec[0] == Spec[3]) {
+  // Only needed when alpha and theta1 are not reparameterized (Spec[0] != Spec[2])
+  // and at least one of the is free
+  if (Spec[0] != Spec[2]) {
+    opt.add_inequality_constraint(nestedInequalityConstraint, objData, 1e-8);
   }
   bool good_opt = false;
   int opt_iter = 0;
 
-  std::vector<double> init(nparm);
-  for (int i = 0; i < nparm; i++) init[i] = 1e-4;
+  std::vector<double> init(nparm, 1e-4);
   opt.set_initial_step(init);
   local_opt.set_initial_step(init);
 
   opt.set_min_objective(objfunc_nlogistic_ll, objData);
   while (opt_iter < 2 && !good_opt) {
     opt_iter++;
-    if (opt_iter == 0)
+    if (opt_iter == 1)
       opt.set_local_optimizer((const nlopt::opt)local_opt);
     else
       opt.set_local_optimizer((const nlopt::opt)local_opt2);
@@ -8726,12 +8851,10 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
     opt.set_maxeval(20000);
     // Ensure that starting values are within bounds
     for (int i = 0; i < nparm; i++) {
-      double temp = p[i];
-      if (temp < lb[i])
-        temp = lb[i];
-      else if (temp > ub[i])
-        temp = ub[i];
-      p[i] = temp;
+      if (p[i] < lb[i])
+        p[i] = lb[i];
+      else if (p[i] > ub[i])
+        p[i] = ub[i];
     }  // end for
 
     try {
@@ -8754,7 +8877,7 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
       good_opt = false;
     }
 
-    if (result > 5) {  // Either 5 =
+    if (result > 5 || result < 0) {  // Either 5 =
       good_opt = false;
     }
   }
@@ -8768,83 +8891,113 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
   std::vector<bool> Spec = objData->Spec;
   int nparm_prior = objData->prior.size() / 2;
 
-  std::vector<double> Xi = objData->Xi;
-  double smin = objData->smin;
-  double smax = objData->smax;
-  int Nobs = Xi.size();
-  double xmax = 0;
-  for (int i = 0; i < Nobs; i++) {
-    if (Xi[i] > xmax) xmax = Xi[i];
-  }
-
-  bool fail = true;
-  double minf;
+  double minf = 0.0;
   int nparm = p.size();
-  std::vector<double> pbak = p;
 
-  std::vector<double> lb(nparm);
-  std::vector<double> ub(nparm);
-  // alpha
-  lb[0] = objData->prior[0];            // 0.0;
-  ub[0] = objData->prior[nparm_prior];  // DBL_MAX;
-  // beta
-  lb[1] = objData->prior[1];                // 0;
-  ub[1] = objData->prior[nparm_prior + 1];  // DBL_MAX;
+  std::vector<double> lb(nparm, 0.0);
+  std::vector<double> ub(nparm, 0.0);
+  // alpha (p[0])
+  if (Spec[0]) {
+    lb[0] = p[0];
+    ub[0] = p[0];
+  } else {
+    lb[0] = objData->prior[0];            // 0.0;
+    ub[0] = objData->prior[nparm_prior];  // DBL_MAX;
+  }
+  // beta (p[1])
+  if (Spec[1]) {
+    lb[1] = p[1];
+    ub[1] = p[1];
+  } else {
+    lb[1] = objData->prior[1];                // 0;
+    ub[1] = objData->prior[nparm_prior + 1];  // DBL_MAX;
+  }
   // theta1
-  //  lb[2] = -1/objData->smax;
-  //  ub[2] = -1/objData->smin;
-  //  lb[2] = objData->prior[2];
-  //  ub[2] = objData->prior[nparm_prior + 2];
-
+  // theta1 (p[2])
   if (Spec[2]) {
-    lb[2] = 0.0;
-    ub[2] = 0.0;
+    lb[2] = p[2];
+    ub[2] = p[2];
+  } else if (Spec[0] && p[0] == 0.0) {
+    // alpha is fixed at 0; theta1 is additive: 0 + theta1 * sij >= 0
+    if (objData->smin < 0.0 && objData->smax > 0.0) {
+      lb[2] = 0.0;
+      ub[2] = 0.0;
+    } else if (objData->smax > 0.0) {
+      lb[2] = 0.0;
+      ub[2] = 1.0 / objData->smax;
+    } else if (objData->smin < 0.0) {
+      lb[2] = 1.0 / objData->smin;
+      ub[2] = 0.0;
+    } else {
+      // lb[2] = objData->prior[2];
+      // ub[2] = objData->prior[nparm_prior + 2];
+      lb[2] = 0.0;
+      ub[2] = 0.0;
+    }
   } else {
-    lb[2] = -1 / smax;
-    ub[2] = -1 / smin;
+    // reparameterized as theta1_int = theta1/alpha; 1+ theta1_int * sij >=0
+    if (objData->smax > 0.0) {
+      lb[2] = -1.0 / objData->smax;
+    } else {
+      lb[2] = objData->prior[2];
+    }
+    if (objData->smin < 0.0) {
+      ub[2] = -1.0 / objData->smin;
+    } else {
+      ub[2] = objData->prior[nparm_prior + 2];
+    }
   }
-
+  // theta2 (p[3])
   if (Spec[3]) {
-    lb[3] = 0.0;
-    ub[3] = 0.0;
+    lb[3] = p[3];
+    ub[3] = p[3];
+  } else if (Spec[1] && p[1] == 0.0) {
+    if (objData->smin < 0.0 && objData->smax > 0.0) {
+      lb[3] = 0.0;
+      ub[3] = 0.0;
+    } else if (objData->smax > 0.0) {
+      lb[3] = 0.0;
+      ub[3] = 1.0 / objData->smax;
+    } else if (objData->smin < 0.0) {
+      lb[3] = 1.0 / objData->smin;
+      ub[3] = 0.0;
+    } else {
+      lb[3] = 0.0;
+      ub[3] = 0.0;
+    }
   } else {
-    lb[3] = -1 / smax;
-    ub[3] = -1 / smin;
+    if (objData->smax > 0.0) {
+      lb[3] = -1.0 / objData->smax;
+    } else {
+      lb[3] = objData->prior[3];
+    }
+    if (objData->smin < 0.0) {
+      ub[3] = -1.0 / objData->smin;
+    } else {
+      ub[3] = objData->prior[nparm_prior + 3];
+    }
   }
 
-  //  lb[2] = objData->prior[2];  // 0.0;
-  //  if (Spec[2]) {
-  //    ub[2] = 0.0;
-  //  } else {
-  //    ub[2] = objData->prior[nparm_prior + 2];  // 1.0;
-  //  }
-  //  // theta2
-  ////  lb[3] = -1/objData->smax;
-  ////  ub[3] = -1/objData->smin;
-  ////  lb[3] = objData->prior[3];
-  ////  ub[3] = objData->prior[nparm_prior + 3];
-  //
-  //  if (Spec[3]) {
-  //    lb[3] = 0.0;
-  //    ub[3] = 0.0;
-  //  } else {
-  //    lb[3] = objData->prior[3];                //-1.0*DBL_MAX;
-  //    ub[3] = objData->prior[nparm_prior + 3];  // DBL_MAX;
-  //  }
-  // rho
-  lb[4] = objData->prior[4];                // 0.0/1.0 (unrestricted/restricted)
-  ub[4] = objData->prior[nparm_prior + 4];  // slopeUpperBound;
+  // rho (p[4])
+  if (Spec[4]) {
+    lb[4] = p[4];
+    ub[4] = p[4];
+  } else {
+    lb[4] = objData->prior[4];                // 0.0/1.0 (unrestricted/restricted)
+    ub[4] = objData->prior[nparm_prior + 4];  // slopeUpperBound;
+  }
   // phi(s)
   for (int i = 5; i < nparm; i++) {
-    lb[i] = objData->prior[5];  // 0.0;
     if (Spec[i]) {
-      ub[i] = 0.0;
+      lb[i] = p[i];
+      ub[i] = p[i];
     } else {
+      lb[i] = objData->prior[5];
       ub[i] = objData->prior[nparm_prior + 5];  // DBL_MAX;
     }
   }
 
-  int result;
+  int result = nlopt::FAILURE;
 
   nlopt::opt opt(nlopt::LN_AUGLAG, nparm);
 
@@ -8870,24 +9023,17 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
   //	alpha + theta1*rij >=0
   //	alpha + theta1*rij < 1
 
-  if (Spec[0] == Spec[3]) {
-    // set inequality constraint alpha + Theta1*Sij>=0
-    // inequality restraint not compatible with LD_LBFGS
-    // opt= nlopt::opt(nlopt::LD_SLSQP, nparm);
-    opt.add_inequality_constraint(nestedInequalityConstraint, &objData, 1e-8);
-  }
   bool good_opt = false;
   int opt_iter = 0;
 
-  std::vector<double> init(nparm);
-  for (int i = 0; i < nparm; i++) init[i] = 1e-4;
+  std::vector<double> init(nparm, 1e-4);
   opt.set_initial_step(init);
   local_opt.set_initial_step(init);
 
   opt.set_min_objective(objfunc_nctr_ll, objData);
   while (opt_iter < 2 && !good_opt) {
     opt_iter++;
-    if (opt_iter == 0)
+    if (opt_iter == 1)
       opt.set_local_optimizer((const nlopt::opt)local_opt);
     else
       opt.set_local_optimizer((const nlopt::opt)local_opt2);
@@ -8898,12 +9044,10 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
     opt.set_maxeval(20000);
     // Ensure that starting values are within bounds
     for (int i = 0; i < nparm; i++) {
-      double temp = p[i];
-      if (temp < lb[i])
-        temp = lb[i];
-      else if (temp > ub[i])
-        temp = ub[i];
-      p[i] = temp;
+      if (p[i] < lb[i])
+        p[i] = lb[i];
+      else if (p[i] > ub[i])
+        p[i] = ub[i];
     }  // end for
 
     try {
@@ -8926,7 +9070,7 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
       good_opt = false;
     }
 
-    if (result > 5) {  // Either 5 =
+    if (result > 5 || result < 0) {  // Either 5 =
       good_opt = false;
     }
   }
@@ -8995,7 +9139,7 @@ double objfunc_nctr_ll(const std::vector<double> &p, std::vector<double> &grad, 
 double nestedInequalityConstraint(
     const std::vector<double> &x, std::vector<double> &grad, void *data
 ) {
-  // alpha + theta1 *Rij > = 0
+  // alpha + theta1 * sijfixed > = 0
   nestedObjData *objData = reinterpret_cast<nestedObjData *>(data);
   double sijfixed = objData->sijfixed;
 
@@ -9003,8 +9147,10 @@ double nestedInequalityConstraint(
     for (size_t i = 0; i < grad.size(); i++) {
       grad[i] = 0.0;
     }
-    grad[0] = -1.0 * x[2];
-    grad[2] = -1.0 * x[0];
+    // grad[0] = -1.0 * x[2];
+    // grad[2] = -1.0 * x[0];
+    grad[0] = -1.0;             // * x[2];
+    grad[2] = -1.0 * sijfixed;  // x[0];
   }
 
   double constraint = -1.0 * (x[0] + x[2] * sijfixed);
@@ -9284,8 +9430,6 @@ void NCTR_probs(
     std::vector<std::vector<double>> &gradij, struct nestedObjData *objData
 ) {
   bool isBMDL = objData->isBMDL;
-  double smax = objData->smax;
-  double smin = objData->smin;
   double smean = objData->smean;
   std::vector<double> Ls = objData->Ls;
   std::vector<double> Lsc = objData->Lsc;
@@ -9296,38 +9440,36 @@ void NCTR_probs(
   double tD = objData->tD;
   std::vector<bool> Spec = objData->Spec;
 
-  double spij, smij, ex, ex1, ex2, ex3, ex4, dd2, pwx, lamb, ck;
-  double xmax = 0;
-  double sdif = smax - smin;
-  //  double spfixed = (smax - sijfixed) / sdif;
-  //  double snfixed = (sijfixed - smin) / sdif;
-  int nparms = p.size();
+  double ex, ex1, ex2, ex3, ex4, pwx, lamb, ck;
+  double xmax = 0.0;
   int Nobs = Xi.size();
 
   for (int i = 0; i < Nobs; i++) {
     if (Xi[i] > xmax) xmax = Xi[i];
   }
-  for (int i = 0; i < Nobs; i++) {
-    Xi[i] /= xmax;
+  if (xmax > 0.0) {
+    for (int i = 0; i < Nobs; i++) {
+      Xi[i] /= xmax;
+    }
   }
-  // std::vector<double> pint(pyRes->nparms);
-  std::vector<double> pint;
-  for (int i = 0; i < nparms; i++) {
-    pint.push_back(p[i]);
-    pint[i] = p[i];
+  std::vector<double> pint = p;
+
+  std::vector<double> sij(Lsc.size(), 0.0);
+  for (size_t i = 0; i < Lsc.size(); i++) {
+    sij[i] = Lsc[i] - smean;
   }
 
-  std::vector<double> sij;
-  for (int i = 0; i < Lsc.size(); i++) {
-    sij.push_back(Lsc[i] - smean);
-  }
+  bool alphaFixedZero = (Spec[0] && pint[0] == 0.0);
+  lamb = alphaFixedZero ? exp(pint[2] * sijfixed) : exp(pint[0] * (1.0 + pint[2] * sijfixed));
 
   if (isBMDL) {
     if (riskType == 1) {  // Extra
       pint[1] = -log(1 - BMR) / (1 + pint[3] * sijfixed) / pow(tD, pint[4]);
-    } else {  // Added
-      pint[1] = -log(1 - BMR * exp(pint[0] * (1 + pint[2] * sijfixed))) / (1 + pint[3] * sijfixed) /
-                pow(tD, pint[4]);
+    } else {  // Added: keep 1.0-BMR * lamb >= 1e-12 so log(...) cannot produce NaN
+      if (BMR * lamb > 1.0 - 1e-12) {
+        lamb = (1.0 - 1e-12) / BMR;
+      }
+      pint[1] = -log(1 - BMR * lamb) / (1 + pint[3] * sijfixed) / pow(tD, pint[4]);
     }
   }
 
@@ -9337,7 +9479,7 @@ void NCTR_probs(
     } else {
       pwx = 0.0;
     }
-    ex1 = pint[0] * (1 + pint[2] * sij[i]);
+    ex1 = alphaFixedZero ? (pint[2] * sij[i]) : (pint[0] * (1 + pint[2] * sij[i]));
     ex2 = pint[1] * (1 + pint[3] * sij[i]);
     ex = 1.0 - exp(-1.0 * (ex1 + (ex2 * pwx)));
 
@@ -9345,7 +9487,6 @@ void NCTR_probs(
     probs[i] = ex;
 
     if (compgrad) {
-      lamb = 0.0;
       if (riskType == 1) {  // Extra
         ck = -1.0 * log(1 - BMR);
       } else {  // Added
@@ -9354,10 +9495,24 @@ void NCTR_probs(
 
       if (isBMDL) {
         ex3 = (1.0 - ex);
-        ex4 = pow(tD, -pint[4]) * (lamb * BMR * (1 + pint[1] * sijfixed) / (1 - lamb * BMR));
+        if (riskType == 1) {
+          ex4 = 0.0;
+        } else {
+          ex4 = pow(tD, -pint[4]) * (lamb * BMR * (1 + pint[2] * sijfixed) /
+                                     ((1 - lamb * BMR) * (1.0 + pint[3] * sijfixed)));
+        }
         gradij[i][1] = (ex3 * (1 + pint[3] * sij[i]) * pwx);
-        gradij[i][0] = (ex3 * (1 + pint[2] * sij[i]) + gradij[i][1] * ex4);
-        gradij[i][2] = (ex3 * pint[0] * sij[i] + gradij[i][1] * ex4 * pint[0] * sijfixed);
+        gradij[i][0] = alphaFixedZero ? 0.0 : (ex3 * (1.0 + pint[2] * sij[i]) + gradij[i][1] * ex4);
+        if (alphaFixedZero) {
+          double ex4_t1 =
+              (riskType == 1)
+                  ? 0.0
+                  : pow(tD, -pint[4]) *
+                        (lamb * BMR * sijfixed / ((1.0 - lamb * BMR) * (1.0 + pint[3] * sijfixed)));
+          gradij[i][2] = ex3 * sij[i] + gradij[i][1] * ex4_t1;
+        } else {
+          gradij[i][2] = ex3 * pint[0] * sij[i] + gradij[i][1] * ex4 * pint[0] * sijfixed;
+        }
         gradij[i][3] =
             (ex3 * pint[1] * sij[i] * pwx - gradij[i][1] * ck * pow(tD, -pint[4]) * sijfixed /
                                                 (1 + pint[3] * sijfixed) /
@@ -9372,9 +9527,9 @@ void NCTR_probs(
         }
       } else {
         ex3 = (1.0 - ex);
-        gradij[i][0] = ex3 * (1 + pint[2] * sij[i]);
+        gradij[i][0] = alphaFixedZero ? 0.0 : ex3 * (1 + pint[2] * sij[i]);
         gradij[i][1] = ex3 * (1 + pint[3] * sij[i]) * pwx;
-        gradij[i][2] = ex3 * sij[i] * pint[0];
+        gradij[i][2] = alphaFixedZero ? (ex3 * sij[i]) : ex3 * sij[i] * pint[0];
         gradij[i][3] = ex3 * sij[i] * pint[1] * pwx;
         if (Xi[i] > 0) {
           gradij[i][4] = ex3 * ex2 * log(Xi[i]) * pwx;
@@ -9394,6 +9549,7 @@ void Nlogist_probs(
   double smax = objData->smax;
   double smin = objData->smin;
   std::vector<double> Ls = objData->Ls;
+  std::vector<double> Lsc = objData->Lsc;
   std::vector<double> Xi = objData->Xi;
   double sijfixed = objData->sijfixed;
   int riskType = objData->riskType;
@@ -9401,113 +9557,100 @@ void Nlogist_probs(
   double tD = objData->tD;
   std::vector<bool> Spec = objData->Spec;
 
-  double spij, smij, ex, ex1, ex2, ex3, ex4, dd2;
+  int Nobs = Xi.size();
+  std::vector<double> pint = p;
 
   double sdif = smax - smin;
-  double spfixed = (smax - sijfixed) / sdif;
-  double snfixed = (sijfixed - smin) / sdif;
-  int nparms = p.size();
-  int Nobs = Xi.size();
+  double spij = 0.0;
+  double smij = 0.0;
+  double lamb = 0.0;
+  double ck = 0.0;
 
-  std::vector<double> pint(nparms);
-  for (int i = 0; i < nparms; i++) {
-    pint[i] = p[i];
+  if (Spec[0] == Spec[2] && sdif > 0.0) {
+    spij = (smax - sijfixed) / sdif;
+    smij = (sijfixed - smin) / sdif;
+    lamb = spij * pint[0] + smij * pint[2];
+  } else {
+    lamb = pint[0] + sijfixed * pint[2];
   }
 
   if (isBMDL) {
-    if (Spec[0] == Spec[2]) {
-      if (riskType == 1) {  // Extra
-        pint[1] = log(BMR / (1.0 - BMR)) - pint[3] * sijfixed - pint[4] * log(tD);
-      } else {  // Added
-        pint[1] = -log((1 - pint[0] * spfixed - pint[2] * snfixed) / BMR - 1) - pint[3] * sijfixed -
-                  pint[4] * log(tD);
+    if (riskType == 1) {  // extra risk
+      ck = log(BMR / (1.0 - BMR));
+    } else {  // added risk.  keep lamb strictly below 1.0-BMR so log(...) cannot produce NaN
+      if (lamb > 1.0 - BMR - 1e-12) {
+        lamb = 1.0 - BMR - 1e-12;
+      } else if (lamb < 0.0) {
+        lamb = 0.0;
       }
-    } else {
-      if (riskType == 1) {  // Extra
-        pint[1] = log(BMR / (1.0 - BMR)) - pint[3] * sijfixed - pint[4] * log(tD);
-      } else {  // Added
-        pint[1] = -log((1 - pint[0] - pint[2] * sijfixed) / BMR - 1) - pint[3] * sijfixed -
-                  pint[4] * log(tD);
-      }
+      ck = log(BMR / (1.0 - lamb - BMR));
+    }
+    if (tD > 0.0) {
+      pint[1] = ck - pint[3] * sijfixed - pint[4] * log(tD);
     }
   }
 
   for (int i = 0; i < Nobs; i++) {
-    spij = (smax - Ls[i]) / sdif;
-    smij = (Ls[i] - smin) / sdif;
-
-    // enforce alpha+Theta1*Sij >= 0
-    if (Spec[0] == Spec[2]) {
-      ex = spij * pint[0] + smij * pint[2];
+    double ex = 0.0;
+    if (Spec[0] == Spec[2] && sdif > 0.0) {
+      double sp_i = (smax - Lsc[i]) / sdif;
+      double sm_i = (Lsc[i] - smin) / sdif;
+      ex = sp_i * pint[0] + sm_i * pint[2];
     } else {
-      ex = pint[0] + Ls[i] * pint[2];
-    }
-    ex2 = 1.0 - ex;
-    ex1 = 0.0;
-    if (Xi[i] > 0) {
-      ex1 = exp(-(pint[1] + pint[3] * Ls[i] + pint[4] * log(Xi[i])));
-      ex = ex + ex2 / (1 + ex1);
+      ex = pint[0] + Lsc[i] * pint[2];
     }
     probability_inrange(&ex);
-    probs[i] = ex;
+
+    double lpart = 0.0;
+    if (Xi[i] > 0.0) {
+      double dpart = pint[1] + pint[3] * Lsc[i] + pint[4] * log(Xi[i]);
+      if (dpart > 700.0) {
+        lpart = 1.0;
+      } else if (dpart < -700.0) {
+        lpart = 0.0;
+      } else {
+        lpart = 1.0 / (1.0 + exp(-dpart));
+      }
+    }
+
+    double prob = ex + (1.0 - ex) * lpart;
+    probability_inrange(&prob);
+    probs[i] = prob;
 
     if (compgrad) {
-      ex3 = ex1 / ((1.0 + ex1) * (1.0 + ex1));
-      dd2 = ex2 * ex3;
+      double dldeta = (1.0 - ex) * lpart * (1.0 - lpart);
+      double dlamb_dp0 = 0.0;
+      double dlamb_dp2 = 0.0;
+      double dex_dp0 = 0.0;
+      double dex_dp2 = 0.0;
 
-      if (isBMDL) {
-        if (riskType == 1) {  // Extra
-          ex4 = 0.0;
-        } else {  // Added
-          ex4 = 1.0 / (ex2 - BMR);
-        }
-        if (Spec[0] == Spec[2]) {
-          if (Xi[i] > 0) {
-            gradij[i][0] = (spij * (1.0 - 1.0 / (1.0 + ex1)) + dd2 * ex4 * spfixed);
-            gradij[i][2] = (smij * (1.0 - 1.0 / (1.0 + ex1)) + dd2 * ex4 * snfixed);
-          } else {
-            gradij[i][0] = spij;
-            gradij[i][2] = smij;
-          }
-        } else {
-          if (Xi[i] > 0) {
-            gradij[i][0] = 1.0 - 1.0 / (1.0 + ex1) + dd2 * ex4;
-            gradij[i][2] = Ls[i] * gradij[i][0];
-          } else {
-            gradij[i][0] = 1.0;
-            gradij[i][2] = Ls[i];
-          }
-        }
+      if (Spec[0] == Spec[2] && sdif > 0.0) {
+        dex_dp0 = (smax - Lsc[i]) / sdif;
+        dex_dp2 = (Lsc[i] - smin) / sdif;
+        dlamb_dp0 = spij;
+        dlamb_dp2 = smij;
       } else {
-        // enforce alpha+Theta1*Sij >= 0
-        if (Spec[0] == Spec[2]) {
-          if (Xi[i] > 0) {
-            gradij[i][0] = spij * (1.0 - 1.0 / (1.0 + ex1));
-            gradij[i][2] = smij * (1.0 - 1.0 / (1.0 + ex1));
-          } else {
-            // Case where Xi[i] == 0
-            gradij[i][0] = spij;
-            gradij[i][2] = smij;
-          }
-        } else {
-          if (Xi[i] > 0) {
-            gradij[i][0] = 1.0 - 1.0 / (1.0 + ex1);
-            gradij[i][2] = Ls[i] * gradij[i][0];
-          } else {
-            // Case where Xi[i] == 0
-            gradij[i][0] = 1.0;
-            gradij[i][2] = Ls[i];
-          }
-        }  // end of derivates that depend on the transformation of alpha and theta1
-        if (Xi[i] > 0) {
-          gradij[i][1] = dd2;
-          gradij[i][3] = dd2 * Ls[i];
-          gradij[i][4] = dd2 * log(Xi[i]);
-        } else {
-          gradij[i][1] = 0.0;
-          gradij[i][3] = 0.0;
-          gradij[i][4] = 0.0;
-        }
+        dex_dp0 = 1.0;
+        dex_dp2 = Lsc[i];
+        dlamb_dp0 = 1.0;
+        dlamb_dp2 = sijfixed;
+      }
+
+      double dck_dlamb = 0.0;
+      if (isBMDL && riskType != 1) {
+        double denom = 1.0 - lamb - BMR;
+        if (denom < 1e-12) denom = 1e-12;
+        dck_dlamb = 1.0 / denom;
+      }
+
+      gradij[i][0] = (1.0 - lpart) * dex_dp0 + (isBMDL ? (dldeta * dck_dlamb * dlamb_dp0) : 0.0);
+      gradij[i][1] = isBMDL ? 0.0 : dldeta;
+      gradij[i][2] = (1.0 - lpart) * dex_dp2 + (isBMDL ? (dldeta * dck_dlamb * dlamb_dp2) : 0.0);
+      gradij[i][3] = isBMDL ? (dldeta * (Lsc[i] - sijfixed)) : (dldeta * Lsc[i]);
+      if (Xi[i] > 0.0) {
+        gradij[i][4] = isBMDL ? (dldeta * (log(Xi[i]) - log(tD))) : (dldeta * log(Xi[i]));
+      } else {
+        gradij[i][4] = 0.0;
       }
     }
   }
@@ -9522,7 +9665,7 @@ void Nctr_BMD(
   int nparm = p.size();
   double BMR = pyAnal->BMR;
   int riskType = pyAnal->BMD_type;
-  double junk1, junk3, ck;
+  double ck;
   double CL = 1.0 - pyAnal->alpha;
 
   // If ML is the value of the maximized log-likelihood, then ML - LR is the value log-likehood at
@@ -9537,30 +9680,26 @@ void Nctr_BMD(
 
   // transform parameters into "internal" form
   for (int i = 5; i < nparm; i++) {
-    pint[i] = pint[i] / (1 - pint[i]);  // Phi->Psi
+    pint[i] = pint[i] / (1.0 - pint[i]);  // Phi->Psi
   }
 
-  //  if (Spec[0] == Spec[2]) {
-  //    junk1 = pint[0];
-  //    junk3 = pint[2];
-  //    pint[0] = junk1 + smin * junk3;
-  //    pint[2] = junk1 + smax * junk3;
-  //  }
-
-  for (int i = 2; i < 4; i++) {
-    if (pint[i - 2] > 0) {
-      pint[i] = pint[i] / pint[i - 2];
+  bool alphaFixedZero = (Spec[0] && pint[0] == 0.0);
+  if (!alphaFixedZero) {
+    if (pint[0] > 0.0) {
+      pint[2] = pint[2] / pint[0];
     } else {
-      pint[i] = 0;
+      pint[2] = 0.0;
+    }
+  }
+  if (!(Spec[1] && pint[1] == 0.0)) {
+    if (pint[1] > 0.0) {
+      pint[3] = pint[3] / pint[1];
+    } else {
+      pint[3] = 0.0;
     }
   }
 
-  //  double sdif = smax - smin;
-  //
-  //  double spfixed = (smax - sijfixed) / sdif;
-  //  double snfixed = (sijfixed - smin) / sdif;
-
-  double lamb = exp(pint[0] * (1 + pint[2] * sijfixed));
+  double lamb = alphaFixedZero ? exp(pint[2] * sijfixed) : exp(pint[0] * (1 + pint[2] * sijfixed));
   if (riskType == 1) {
     // extra risk
     ck = -1.0 * log(1.0 - BMR);
@@ -9571,17 +9710,11 @@ void Nctr_BMD(
   objData->ck = ck;
 
   double BMD;
-  //  if (pint[4] <= (ck - pint[1] - pint[3] * sijfixed) / 250) {
-  //    // Power parameter is essentially zero.  BMD is set to 100  * max(Dose)
-  //    BMD = 100 * xmax;
-  //  } else {
-  //    BMD = exp((ck - pint[1] - pint[3] * sijfixed) / pint[4]);
-  //  }
-  if (pint[4] <=
-      (log(ck / pint[1] * (1 + pint[3] * sijfixed))) / log((std::numeric_limits<double>::max)())) {
-    BMD = 100 * xmax;
+  double denom = pint[1] * (1.0 + pint[3] * sijfixed);
+  if (denom <= 0.0 || pint[4] <= (log(ck / denom)) / log((std::numeric_limits<double>::max)())) {
+    BMD = 100.0 * xmax;
   } else {
-    BMD = pow(ck / (pint[1] * (1 + pint[3] * sijfixed)), 1 / pint[4]);
+    BMD = pow(ck / denom, 1.0 / pint[4]);
   }
 
   pyRes->bmdsRes.BMD = BMD;
@@ -9599,7 +9732,8 @@ void Nctr_BMD(
 
   // Search for BMDU
 
-  objData->isBMDL = false;
+  // objData->isBMDL must stay true so NCTR_probs contrains beta at tD
+  objData->isBMDL = true;
   stepsize = 0.5;  // Start close to the BMD and work upwards
   xb = BMD;
   xa = xb * (1.0 + stepsize);
@@ -9607,6 +9741,7 @@ void Nctr_BMD(
   fb = DBL_MAX;
 
   pyRes->bmdsRes.BMDU = calcNCTRCLs(xa, xb, pint, objData, false);
+  objData->isBMDL = false;
 }
 
 void Nlogist_BMD(
@@ -9636,7 +9771,7 @@ void Nlogist_BMD(
     pint[i] = pint[i] / (1 - pint[i]);  // Phi->Psi
   }
 
-  if (Spec[0] == Spec[2]) {
+  if (Spec[0] == Spec[2] && (smax - smin) > 0.0) {
     junk1 = pint[0];
     junk3 = pint[2];
     pint[0] = junk1 + smin * junk3;
@@ -9683,8 +9818,8 @@ void Nlogist_BMD(
   pyRes->bmdsRes.BMDL = calcNlogisticCLs(xa, xb, pint, objData, true);
 
   // Search for BMDU
-
-  objData->isBMDL = false;
+  // objData->isBMDL must stay true so Nlogist_probs contrains beta at tD
+  objData->isBMDL = true;
   stepsize = 0.5;  // Start close to the BMD and work upwards
   xb = BMD;
   xa = xb * (1.0 + stepsize);
@@ -9692,11 +9827,19 @@ void Nlogist_BMD(
   fb = DBL_MAX;
 
   pyRes->bmdsRes.BMDU = calcNlogisticCLs(xa, xb, pint, objData, false);
+  objData->isBMDL = false;
 }
 
 double calcNCTRCLs(
     double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
 ) {
+  double xmax = 0.0;
+  for (size_t i = 0; i < objData->Xi.size(); i++) {
+    if (objData->Xi[i] > xmax) xmax = objData->Xi[i];
+  }
+  if (xmax <= 0.0) xmax = 1.0;
+
+  double maxDose = 100.0 * xmax;
   double stepsize = 0.5;  // Start close to the BMD and work upwards
   double tol = max(xb * 0.001, 0.0000001);
   double fb = DBL_MAX;
@@ -9710,27 +9853,28 @@ double calcNCTRCLs(
   }
 
   double fa = BMDL_func_nctr(pa, xa, tol, objData);
-  if (!isLower) fa *= -1;
 
   // Look for a value of xa on the other side of the BMDL.  We know we're there when fa > 0.
   // Stop if xa gets too small, or the profile likelihood gets flat (fabs(fa - fb) too small).
 
-  int trip = 0;
-  double tmp = fabs(fa - fb);
-  while (fa < 0.0 && xa > DBL_MIN && fabs(fa - fb) > DBL_EPSILON) {
+  while (fa < 0.0 && (isLower ? (xa > 1e-8 * xmax) : (xa < maxDose)) && fabs(fa - fb) > DBL_EPSILON
+  ) {
     xb = xa;
     fb = fa;
     for (int i = 0; i < nparm; i++) pb[i] = pa[i];
-    xa *= stepsize;
+    if (isLower) {
+      xa *= stepsize;
+    } else {
+      xa *= 1.5;
+    }
 
     fa = BMDL_func_nctr(pa, xa, tol, objData);
     if (!isLower) fa *= -1;
-    trip++;
   }
 
   double val;  // either BMDL or BMDU
   if (fa < 0.0) {
-    val = BMDS_MISSING;
+    val = isLower ? BMDS_MISSING : maxDose;
   } else {
     val = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nctr, pb, 1.0e-14, objData);
   }
@@ -9741,6 +9885,13 @@ double calcNCTRCLs(
 double calcNlogisticCLs(
     double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
 ) {
+  double xmax = 0.0;
+  for (size_t i = 0; i < objData->Xi.size(); i++) {
+    if (objData->Xi[i] > xmax) xmax = objData->Xi[i];
+  }
+  if (xmax <= 0.0) xmax = 1.0;
+
+  double maxDose = 100.0 * xmax;
   double stepsize = 0.5;  // Start close to the BMD and work upwards
   double tol = max(xb * 0.001, 0.0000001);
   double fb = DBL_MAX;
@@ -9754,27 +9905,28 @@ double calcNlogisticCLs(
   }
 
   double fa = BMDL_func_nlog(pa, xa, tol, objData);
-  if (!isLower) fa *= -1;
 
   // Look for a value of xa on the other side of the BMDL.  We know we're there when fa > 0.
   // Stop if xa gets too small, or the profile likelihood gets flat (fabs(fa - fb) too small).
 
-  int trip = 0;
-  double tmp = fabs(fa - fb);
-  while (fa < 0.0 && xa > DBL_MIN && fabs(fa - fb) > DBL_EPSILON) {
+  while (fa < 0.0 && (isLower ? (xa > 1e-8 * xmax) : (xa < maxDose)) && fabs(fa - fb) > DBL_EPSILON
+  ) {
     xb = xa;
     fb = fa;
     for (int i = 0; i < nparm; i++) pb[i] = pa[i];
-    xa *= stepsize;
+    if (isLower) {
+      xa *= stepsize;
+    } else {
+      xa *= 1.5;
+    }
 
     fa = BMDL_func_nlog(pa, xa, tol, objData);
     if (!isLower) fa *= -1;
-    trip++;
   }
 
   double val;  // either BMDL or BMDU
   if (fa < 0.0) {
-    val = BMDS_MISSING;
+    val = isLower ? BMDS_MISSING : maxDose;
   } else {
     val = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nlog, pb, 1.0e-14, objData);
   }
@@ -9817,35 +9969,58 @@ void outputObjData(struct nestedObjData *objData) {
 double BMDL_func_nlog(
     std::vector<double> &p, double D, double gtol, struct nestedObjData *objData
 ) {
-  double fD;
-  int junk;
+  double BMD_lk = objData->BMD_lk;
+  double LR = objData->LR;
 
   objData->tD = D;
   objData->tol = gtol;
-  // std::vector<double> parms = p;
-  double retVal = opt_nlogistic(p, objData);
 
-  // set result parms to return array
-  // p = parms;
-  fD = objData->BMD_lk - objData->xlk - objData->LR;
-  return fD;
+  std::vector<bool> SpecOrig = objData->Spec;
+  objData->isBMDL = true;
+  objData->Spec[1] = true;  // beta is contrained by D
+
+  std::vector<double> ptmp = p;
+  double retVal = opt_nlogistic(ptmp, objData);
+  objData->Spec = SpecOrig;
+
+  if (retVal < 0) {
+    return 1e6;  // signal profile log-likehood is well below threshold
+  }
+
+  return (BMD_lk - LR) - objData->xlk;
 }
 
 double BMDL_func_nctr(
     std::vector<double> &p, double D, double gtol, struct nestedObjData *objData
 ) {
-  double fD;
-  int junk;
+  double BMD_lk = objData->BMD_lk;
+  double LR = objData->LR;
+  std::vector<double> Xi = objData->Xi;
 
-  objData->tD = D;
+  double xmax = 0.0;
+  for (size_t i = 0; i < Xi.size(); i++) {
+    if (Xi[i] > xmax) xmax = Xi[i];
+  }
+  if (xmax <= 0.0) xmax = 1.0;
+
+  objData->tD = D / xmax;
   objData->tol = gtol;
-  // std::vector<double> parms = p;
-  double retVal = opt_nctr(p, objData);
 
-  // set result parms to return array
-  // p = parms;
-  fD = objData->BMD_lk - objData->xlk - objData->LR;
-  return fD;
+  std::vector<bool> SpecOrig = objData->Spec;
+  objData->isBMDL = true;
+  objData->Spec[1] = true;  // beta is constrained by D
+
+  std::vector<double> ptmp = p;
+  ptmp[1] = ptmp[1] * pow(xmax, ptmp[4]);
+
+  double retVal = opt_nctr(ptmp, objData);
+  objData->Spec = SpecOrig;
+
+  if (retVal < 0) {
+    return 1e6;  // signal profile log-likelhood is well below threshold
+  }
+
+  return (BMD_lk - LR) - objData->xlk;
 }
 
 double round_to(double value, double precision) {
