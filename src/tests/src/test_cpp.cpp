@@ -4503,42 +4503,44 @@ void runPythonMultitumorAnalysis() {
   //  n_group.push_back(n_group1);
 
   // MT test dataset #1 2 well fitting datasets
-  std::vector<double> doses1 = {0, 50, 100, 200, 400};
-  std::vector<double> Y1 = {0, 1, 4, 8, 16};
-  std::vector<double> n_group1 = {50, 50, 50, 50, 50};
-  std::vector<double> doses2 = {0, 50, 100, 200, 400};
-  std::vector<double> Y2 = {0, 4, 12, 36, 48};
-  std::vector<double> n_group2 = {50, 50, 50, 50, 50};
-  std::vector<int> n = {5, 5};
-  std::vector<int> degree = {0, 0};
-  doses.push_back(doses1);
-  doses.push_back(doses2);
-  Y.push_back(Y1);
-  Y.push_back(Y2);
-  n_group.push_back(n_group1);
-  n_group.push_back(n_group2);
+  // std::vector<double> doses1 = {0, 50, 100, 200, 400};
+  // std::vector<double> Y1 = {0, 1, 4, 8, 16};
+  // std::vector<double> n_group1 = {50, 50, 50, 50, 50};
+  // std::vector<double> doses2 = {0, 50, 100, 200, 400};
+  // std::vector<double> Y2 = {0, 4, 12, 36, 48};
+  // std::vector<double> n_group2 = {50, 50, 50, 50, 50};
+  // std::vector<int> n = {5, 5};
+  // std::vector<int> degree = {0, 0};
+  // doses.push_back(doses1);
+  // doses.push_back(doses2);
+  // Y.push_back(Y1);
+  // Y.push_back(Y2);
+  // n_group.push_back(n_group1);
+  // n_group.push_back(n_group2);
 
   //  // MT test dataset #2  3 well-fitting datasets
-  //  std::vector<double> doses1 = {0, 50, 100, 150, 200};
-  //  std::vector<double> Y1 = {0, 0, 4, 8, 16};
-  //  std::vector<double> n_group1 = {50, 50, 50, 50, 50};
-  //  std::vector<double> doses2 = {0, 50, 100, 150, 200};
-  //  std::vector<double> Y2 = {0, 4, 12, 36, 48};
-  //  std::vector<double> n_group2 = {50, 50, 50, 50, 50};
-  //  std::vector<double> doses3 = {0, 50, 100, 150, 200};
-  //  std::vector<double> Y3 = {0, 2, 3, 5, 8};
-  //  std::vector<double> n_group3 = {50, 50, 50, 50, 50};
-  //  std::vector<int> n = {5,5,5};
-  //  std::vector<int> degree = {0, 0, 0};
-  //  doses.push_back(doses1);
-  //  doses.push_back(doses2);
-  //  doses.push_back(doses3);
-  //  Y.push_back(Y1);
-  //  Y.push_back(Y2);
-  //  Y.push_back(Y3);
-  //  n_group.push_back(n_group1);
-  //  n_group.push_back(n_group2);
-  //  n_group.push_back(n_group3);
+  //  this actually rejects dataset 2, because boundary parameters are present and linear+quadratic
+  //  do not meet adequate fit
+  // std::vector<double> doses1 = {0, 50, 100, 150, 200};
+  // std::vector<double> Y1 = {0, 0, 4, 8, 16};
+  // std::vector<double> n_group1 = {50, 50, 50, 50, 50};
+  // std::vector<double> doses2 = {0, 50, 100, 150, 200};
+  // std::vector<double> Y2 = {0, 4, 12, 36, 48};
+  // std::vector<double> n_group2 = {50, 50, 50, 50, 50};
+  // std::vector<double> doses3 = {0, 50, 100, 150, 200};
+  // std::vector<double> Y3 = {0, 2, 3, 5, 8};
+  // std::vector<double> n_group3 = {50, 50, 50, 50, 50};
+  // std::vector<int> n = {5,5,5};
+  // std::vector<int> degree = {0, 0, 0};
+  // doses.push_back(doses1);
+  // doses.push_back(doses2);
+  // doses.push_back(doses3);
+  // Y.push_back(Y1);
+  // Y.push_back(Y2);
+  // Y.push_back(Y3);
+  // n_group.push_back(n_group1);
+  // n_group.push_back(n_group2);
+  // n_group.push_back(n_group3);
 
   //  // MT test dataset #3 2 well-fitting and 1 poorly fitting datasets
   //  std::vector<double> doses1 = {0, 50, 100, 150, 200};
@@ -4640,33 +4642,33 @@ void runPythonMultitumorAnalysis() {
   //  n_group.push_back(n_group3);
   //  n_group.push_back(n_group4);
 
-  //  //MT test dataset #7 4 well fitting datasets with different Ns
-  //  std::vector<double> doses1 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y1 = {0,1,2,5,12};
-  //  std::vector<double> n_group1 = {50,50,50,50,50};
-  //  std::vector<double> doses2 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y2 = {0,1,3,6,18};
-  //  std::vector<double> n_group2 = {50,50,50,50,50};
-  //  std::vector<double> doses3 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y3 = {0,0,1,5,12};
-  //  std::vector<double> n_group3 = {25,25,25,25,25};
-  //  std::vector<double> doses4 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y4 = {0,1,4,21,24};
-  //  std::vector<double> n_group4 = {25,25,25,25,25};
-  //  std::vector<int> n = {5,5,5,5};
-  //  std::vector<int> degree = {0, 0, 0, 0};
-  //  doses.push_back(doses1);
-  //  doses.push_back(doses2);
-  //  doses.push_back(doses3);
-  //  doses.push_back(doses4);
-  //  Y.push_back(Y1);
-  //  Y.push_back(Y2);
-  //  Y.push_back(Y3);
-  //  Y.push_back(Y4);
-  //  n_group.push_back(n_group1);
-  //  n_group.push_back(n_group2);
-  //  n_group.push_back(n_group3);
-  //  n_group.push_back(n_group4);
+  // MT test dataset #7 4 well fitting datasets with different Ns
+  std::vector<double> doses1 = {0, 100, 200, 400, 800};
+  std::vector<double> Y1 = {0, 1, 2, 5, 12};
+  std::vector<double> n_group1 = {50, 50, 50, 50, 50};
+  std::vector<double> doses2 = {0, 100, 200, 400, 800};
+  std::vector<double> Y2 = {0, 1, 3, 6, 18};
+  std::vector<double> n_group2 = {50, 50, 50, 50, 50};
+  std::vector<double> doses3 = {0, 100, 200, 400, 800};
+  std::vector<double> Y3 = {0, 0, 1, 5, 12};
+  std::vector<double> n_group3 = {25, 25, 25, 25, 25};
+  std::vector<double> doses4 = {0, 100, 200, 400, 800};
+  std::vector<double> Y4 = {0, 1, 4, 21, 24};
+  std::vector<double> n_group4 = {25, 25, 25, 25, 25};
+  std::vector<int> n = {5, 5, 5, 5};
+  std::vector<int> degree = {0, 0, 0, 0};
+  doses.push_back(doses1);
+  doses.push_back(doses2);
+  doses.push_back(doses3);
+  doses.push_back(doses4);
+  Y.push_back(Y1);
+  Y.push_back(Y2);
+  Y.push_back(Y3);
+  Y.push_back(Y4);
+  n_group.push_back(n_group1);
+  n_group.push_back(n_group2);
+  n_group.push_back(n_group3);
+  n_group.push_back(n_group4);
 
   //  //MT test dataset #8 3 well fitting datasets with different Ns and 1 with high background
   //  response std::vector<double> doses1 = {0, 100, 200, 400, 800}; std::vector<double> Y1 =
@@ -4835,6 +4837,9 @@ void runPythonMultitumorAnalysis() {
         modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
         modAnal.parms = modAnal.degree + 1;
         modRes.nparms = modAnal.parms;
+        modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+        modRes.cov.assign(modRes.nparms * modRes.nparms, BMDS_MISSING);
+        modRes.bmd_dist.assign(modRes.dist_numE * 2, BMDS_MISSING);
         modGroup.push_back(modAnal);
         modResGroup.push_back(modRes);
         count++;
@@ -4843,6 +4848,9 @@ void runPythonMultitumorAnalysis() {
       modAnal.degree = degree[dataset];
       modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
       modRes.nparms = modAnal.parms;
+      modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+      modRes.cov.assign(modRes.nparms * modRes.nparms, BMDS_MISSING);
+      modRes.bmd_dist.assign(modRes.dist_numE * 2, BMDS_MISSING);
       modGroup.push_back(modAnal);
       modResGroup.push_back(modRes);
       count = 1;

@@ -597,44 +597,17 @@ double getclmt(
   int nT = pyRes->selectedModelIndex.size();
   double bmr = pyAnal->BMR;
   std::vector<int> degree;
+  degree.reserve(nT);
   for (int j = 0; j < nT; j++) {
     int modDeg = pyAnal->models[j][pyRes->selectedModelIndex[j]].degree;
     degree.push_back(modDeg);
   }
-  int N = xParms.size() + 1;
-  double bmd = Dose;
-  std::vector<double> x(N);
-  int iOffset = 0;
-  x[0] = log(bmd);
 
-  // get max degree for loop
-  int maxDegree = *max_element(degree.begin(), degree.end());
-
-  std::vector<std::vector<double>> tmp2;
-  // restructure to group like terms together
-  int count = 0;
-  for (int i = 0; i < nT; i++) {
-    std::vector<double> theParms;
-    for (int j = 0; j <= degree[i]; j++) {
-      theParms.push_back(xParms[count]);
-      count++;
-    }
-    tmp2.push_back(theParms);
-  }
-
-  count = 1;
-  for (int j = 0; j <= maxDegree; j++) {
-    for (int i = 0; i < nT; i++) {
-      if (j < tmp2[i].size()) {
-        x[count] = tmp2[i][j];
-        count++;
-      }
-    }
-  }
-
-  // need to round to roughly single-precision for convergence?????
-  for (int j = 1; j < x.size(); j++) {
-    x[j] = round_to(x[j], 0.00001);
+  // Use layout expected by myEqualityConstraint and myInequalityConstraint
+  std::vector<double> x(xParms.size() + 1);
+  x[0] = log(Dose);  // scaled_BMD
+  for (size_t i = 0; i < xParms.size(); i++) {
+    x[i + 1] = xParms[i];
   }
 
   std::vector<double> lb(x.size());
@@ -642,16 +615,14 @@ double getclmt(
 
   // calculate the values that will correspond to '0' and 'infinity' in BMD calcs
   double lminbmd = log(DBL_MIN) - log(maxDose);
-  double lmaxbmd = log(DBL_MAX) - log(maxDose);
-
   lb[0] = lminbmd;  // BMD lower limit
   for (int i = 1; i < x.size(); i++) {
     lb[i] = 0.0;  // beta min value
   }
 
   ub[0] = log(maxDose);
-  for (int i = 1; i < x.size(); i++) {
-    ub[i] = 1e4;  // beta max value
+  for (size_t i = 1; i < x.size(); i++) {
+    ub[i] = 1e8;  // beta max value
   }
 
   if (isBMDL) {
@@ -669,12 +640,12 @@ double getclmt(
   struct msComboInEq ineq1;
   ineq1.nT = nT;
   ineq1.target = target;
-  // TODO need to add handling of failed datasets
 
-  for (int i = 0; i < pyRes->selectedModelIndex.size(); i++) {
+  // for (int i = 0; i < pyRes->selectedModelIndex.size(); i++) {
+  for (int i = 0; i < nT; i++) {
     int selIndex = pyRes->selectedModelIndex[i];
     std::vector<double> scaledDose = pyAnal->models[i][selIndex].doses;
-    for (int j = 0; j < scaledDose.size(); j++) {
+    for (size_t j = 0; j < scaledDose.size(); j++) {
       scaledDose[j] /= maxDose;
     }
     ineq1.doses.push_back(scaledDose);
@@ -697,19 +668,29 @@ double getclmt(
   opt.set_lower_bounds(lb);
   opt.set_upper_bounds(ub);
 
-  double minf, val;
+  double minf = 0.0;
   nlopt::result result = nlopt::FAILURE;
   try {
     result = opt.optimize(x, minf);
-    //     std::cout << "found minimum at f(" << x[0] << ") = " << std::setprecision(10) << minf <<
-    //     std::endl;
+  } catch (nlopt::roundoff_limited &) {
+    std::vector<double> dummy_grad;
+    double eq_err = std::fabs(myEqualityConstraint(x, dummy_grad, &eq1));
+    double ineq_err = myInequalityConstraint1(x, dummy_grad, &ineq1);
+    if (std::isfinite(x[0]) && eq_err <= 1e-5 && ineq_err <= 1e-5) {
+      result = nlopt::ROUNDOFF_LIMITED;  // accept feasible point
+    } else {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
   } catch (std::exception &e) {
     std::cout << "nlopt failed: " << e.what() << std::endl;
+    return std::numeric_limits<double>::quiet_NaN();
   }
 
-  val = x[0];
+  if (result < 0) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
 
-  return val;
+  return x[0];
 }
 
 /*****************************************************************
@@ -721,117 +702,59 @@ void multitumorCLs(
     double D, double LR, double gtol, int *is_zero
 ) { /* ck and LR are calculated in Multistage_ComboBMD() */
 
-  int lnParmMax;
-  double bmdl, bmdu, target, xmax;
-  int i, j, nCall, k, nParmMax, ii = 0;
-  double scale;
+  std::vector<double> adxmax(pyRes->ndatasets, 0.0);
+  int nParms = 0;
 
-  std::vector<double> adxmax;
-  int nParms;
-  bmdl = bmdu = target = xmax = 0.0;
-
-  adxmax.resize(pyRes->ndatasets, 0.0);
-
-  lnParmMax = 0;
-  nParms = 0;
-  for (i = 0; i < pyRes->ndatasets; i++) {
+  for (int i = 0; i < pyRes->ndatasets; i++) {
     int selModelIndex = pyRes->selectedModelIndex[i];
-    struct python_dichotomous_analysis mod = pyAnal->models[i][selModelIndex];
-    struct python_dichotomous_model_result modRes = pyRes->models[i][selModelIndex];
-    xmax = mod.doses[0];
+    const struct python_dichotomous_analysis &mod = pyAnal->models[i][selModelIndex];
+    const struct python_dichotomous_model_result &modRes = pyRes->models[i][selModelIndex];
+    double xmax_i = mod.doses[0];
     nParms += modRes.nparms;
 
-    if (modRes.nparms > lnParmMax) {
-      lnParmMax = modRes.nparms;
-    }
-
-    for (j = 0; j < mod.n; j++) {
-      if (mod.doses[j] > xmax) {
-        xmax = mod.doses[j];
+    for (int j = 0; j < mod.n; j++) {
+      if (mod.doses[j] > xmax_i) {
+        xmax_i = mod.doses[j];
       }
     }
-    adxmax[i] = xmax;
+    adxmax[i] = xmax_i;
   }
 
-  /** rescale all doses to be: 0 <= Dose <= 1 **/
-  xmax = adxmax[0];
-  for (i = 0; i < pyRes->ndatasets; i++) {
-    if (adxmax[i] > xmax) xmax = adxmax[i];
-  }
-  scale = xmax;
-
-  nParmMax = (int)lnParmMax;
-  std::vector<double> pdParms(nParms, 0.0);
-  std::vector<double> pdParmsBak(nParms, 0.0);
-  std::vector<double> pdParms2(nParms, 0.0);
-  std::vector<double> pdVals(nParms, 0.0);
-  std::vector<int> piSpec2(nParms, 0.0);
-
-  k = -1;
-  for (j = 0; j < nParmMax; j++) {
-    for (i = pyAnal->ndatasets - 1; i >= 0; i--) {
-      if (j < pyRes->models[i][0].nparms) {
-        k++;
-        pdParms[k] = pyRes->models[i][0].parms[j];
-      }
-    }
-  }
-
-  i = 0;
-  j = 0;
-
-  Dose = Dose / scale;
-
-  target = (pyRes->combined_LL - LR); /* The value we want the likelihood */
-
-  k = -1;
-
-  for (j = 0; j < nParmMax; j++) {
-    for (i = pyRes->ndatasets - 1; i >= 0; i--) {
-      int iParms = pyRes->models[i][0].nparms;
-
-      if (j < iParms) {
-        k++;
-        pdParmsBak[k] = pyRes->models[i][0].parms[j];
-        pdParms[k] = pyRes->models[i][0].parms[j] * (pow(scale, (j)));
-      }
-    }
-  }
-  //  /* One more step for the background terms */
-  for (i = 0; i < pyRes->ndatasets; i++) {
-    pdParms[i] = -log(1.0 - pdParms[i]);
-  }
-  i = 0;
-
-  bmdl = getclmt(pyAnal, pyRes, Dose, target, xmax, pdParms, true);
-
-  bmdu = getclmt(pyAnal, pyRes, Dose, target, xmax, pdParms, false);
-
-  pdParms2 = pdParms;
-  int nT = 0;
+  // rescale all doses to [0,1]
+  double scale = adxmax[0];
   for (int i = 0; i < pyRes->ndatasets; i++) {
-    nT++;
+    if (adxmax[i] > scale) scale = adxmax[i];
   }
-  std::vector<std::vector<double>> ppdParms(nT, std::vector<double>(nParmMax, BMDS_MISSING));
 
-  k = -1;
-  for (int j = 0; j < nParmMax; j++) {
-    for (int i = 0; i < pyRes->ndatasets; i++) {
-      if (j < pyRes->models[i][0].nparms) {
-        k++;
-        ppdParms[i][j] = pdParms2[k];
-        if (k < pyAnal->ndatasets) {
-          ppdParms[i][j] = 1 - exp(-pdParms2[k]);
-        }
-      }
+  // pack initial parameters sequentially by dataset (i=0..ndatasets-1)
+  // and degree (j=0..nparms-1) to match getclmt and NLopt constraint functions
+  std::vector<double> pdParms;
+  pdParms.reserve(nParms);
+  for (int i = 0; i < pyRes->ndatasets; i++) {
+    int selIndex = pyRes->selectedModelIndex[i];
+    const struct python_dichotomous_model_result &modRes = pyRes->models[i][selIndex];
+
+    // Transform background probability p0 to gamma_0 = -log(1-p0)
+    double p0 = modRes.parms[0];
+    if (p0 >= 1.0) p0 = 1.0 - 1e-12;
+    if (p0 < 0.0) p0 = 0.0;
+    pdParms.push_back(-log(1.0 - p0));
+
+    // scale polynomial slope coefficients by scale^j
+    for (int j = 1; j < modRes.nparms; j++) {
+      pdParms.push_back(modRes.parms[j] * pow(scale, j));
     }
   }
-  int flag = 1;
-  bmdl = exp(bmdl) * scale;
-  bmdu = exp(bmdu) * scale;
 
-  pyRes->BMDL = bmdl;
-  pyRes->BMDU = bmdu;
+  double scaledDose = Dose / scale;
+
+  double target = (pyRes->combined_LL - LR); /* The value we want the likelihood */
+
+  double log_bmdl = getclmt(pyAnal, pyRes, scaledDose, target, scale, pdParms, true);
+  double log_bmdu = getclmt(pyAnal, pyRes, scaledDose, target, scale, pdParms, false);
+
+  pyRes->BMDL = std::isfinite(log_bmdl) ? exp(log_bmdl) * scale : BMDS_MISSING;
+  pyRes->BMDU = std::isfinite(log_bmdu) ? exp(log_bmdu) * scale : BMDS_MISSING;
   // xlk3 = ComboMaxLike2(flag,bmdl,&crisk, ppdParms, pyAnal, pyRes);
 }
 
@@ -944,56 +867,52 @@ double ComboMaxLike2(
 void Multistage_ComboBMD(
     struct python_multitumor_analysis *pyAnal, struct python_multitumor_result *pyRes
 ) {
-  int cnparm, selIndex, nT, is_zero;
-  double LR, xa, xb, D, fa, fb, Drange, cxmax, ck, poly;
-  double gtol = 1e-12;
-  double tol;  // for zeroin function
-  std::vector<double> cp;
-
-  nT = pyRes->ndatasets;
   // find largest nparm and largest dose
-  cnparm = 0;
-  cxmax = 0;
+  int nT = pyRes->ndatasets;
+  int cnparm = 0;
+  double cxmax = 0.0;
+
   for (int i = 0; i < nT; i++) {
-    selIndex = pyRes->selectedModelIndex[i];
+    int selIndex = pyRes->selectedModelIndex[i];
     if (pyRes->models[i][selIndex].nparms > cnparm) {
       cnparm = pyRes->models[i][selIndex].nparms;
     }
-    double tmpMax = *max_element(
+    double tmpMax = *std::max_element(
         std::begin(pyAnal->models[i][selIndex].doses), std::end(pyAnal->models[i][selIndex].doses)
     );
     if (cxmax < tmpMax) cxmax = tmpMax;
   }
-  // add all model parameters to combined p
-  cp.resize(cnparm, 0.0);
+
+  // sum parameters across all datasets for combined multistage model
+  // cp.resize(cnparm, 0.0);
+  std::vector<double> cp(cnparm, 0.0);
   for (int i = 0; i < nT; i++) {
-    selIndex = pyRes->selectedModelIndex[i];
+    int selIndex = pyRes->selectedModelIndex[i];
     cp[0] = cp[0] - log(1.0 - pyRes->models[i][selIndex].parms[0]);
     for (int j = 1; j < pyRes->models[i][selIndex].nparms; j++) {
       cp[j] = cp[j] + pyRes->models[i][selIndex].parms[j];
     }
   }
+
   // compute chi-squared value
   double cl = 1.0 - pyAnal->alpha;
-  if (cl < 0.5) {
-    LR = 0.5 * gsl_cdf_chisq_Pinv(1.0 - 2.0 * cl, 1);
-  } else {
-    LR = 0.5 * gsl_cdf_chisq_Pinv(2.0 * cl - 1.0, 1);
-  }
+  double LR = (cl < 0.5) ? 0.5 * gsl_cdf_chisq_Pinv(1.0 - 2.0 * cl, 1)
+                         : 0.5 * gsl_cdf_chisq_Pinv(2.0 * cl - 1.0, 1);
 
-  ck = -log(1 - pyAnal->BMR);  // Extra risk
+  double ck = -log(1 - pyAnal->BMR);  // Extra risk
   // solve the BMD
-  xa = D = 0.0;
-  fa = -ck;  // note:  ck>0.0
-  fb = fa;
-  Drange = cxmax;
+  double xa = 0.0;
+  double D = 0.0;
+  double fa = -ck;  // note:  ck>0.0
+  double fb = fa;
+  double Drange = cxmax;
 
   int k = 1;
-  while (k < 300 && fb < 0) {
+  while (k <= 300 && fb < 0) {
     fa = fb;
     xa = D;
     D = Drange * k / 100.0;
-    poly = cp[cnparm - 1];
+    double poly = cp[cnparm - 1];
     for (int j = cnparm - 2; j > 0; j--) {
       poly = poly * D + cp[j];
     }
@@ -1002,18 +921,21 @@ void Multistage_ComboBMD(
     k++;
   }
 
-  if (fb < 0)
+  if (fb < 0) {
     std::cout << "BMD Computation failed.  BMD is larger than three times maximum input doses."
               << std::endl;
-  xb = D;
-  tol = 1.0e-15;
+    pyRes->BMD = BMDS_MISSING;
+    pyRes->BMDL = BMDS_MISSING;
+    pyRes->BMDU = BMDS_MISSING;
+    return;
+  }
+
+  double xb = D;
+  double tol = 1.0e-15;
 
   // compute BMD
   // BMD_func works on log scale, so convert xa and xb to logs
-  if (xa == 0.0)
-    xa = -690.7755;
-  else
-    xa = log(xa);
+  xa = (xa == 0.0) ? -690.7755 : log(xa);
   xb = log(xb);
 
   xb = zeroin(xa, xb, tol, BMD_func, cnparm, &cp[0], ck);
@@ -1021,8 +943,7 @@ void Multistage_ComboBMD(
   xb = exp(xb);
   pyRes->BMD = xb;
 
-  is_zero = 0;
-
+  int is_zero = 0;
   multitumorCLs(pyAnal, pyRes, xb, xa, LR, tol, &is_zero);
 }
 
@@ -1165,24 +1086,23 @@ double myInequalityConstraint1(
 }
 
 double slog(double X) {
-  double coefs[4] = {6.7165863851209542e50, -2.0154759155362862e+35, 2.0169759155362859e+19, -710};
-  if (X >= 1e-16) {
+  const double eps = 1e-12;
+  if (X >= eps) {
     return log(X);
   } else {
-    double v = 0.0;
-    for (int i = 0; i < 4; i++) {
-      v = X * v + coefs[i];
-    }
-    return v;
+    // exact C1 quadratic extension of log(x) below eps:
+    //  f(eps) = log(eps), f'(eps) = 1/eps, f''(eps) = -1/eps^2
+    double dx = X - eps;
+    return log(eps) + dx / eps - 0.5 * (dx * dx) / (eps * eps);
   }
 }
 
 double dslog(double P) {
-  if (P >= 1e-10) {
+  const double eps = 1e-12;
+  if (P >= eps) {
     return 1.0 / P;
-  } else {
-    return 2.0e10 - 1.0e20 * P;
   }
+  return 1.0 / eps - (P - eps) / (eps * eps);
 }
 
 void BMDS_ENTRY_API __stdcall runBMDSDichoAnalysis(
@@ -6893,50 +6813,53 @@ void BMDS_ENTRY_API __stdcall pythonBMDSMultitumor(
     }
   }
 
-  // select models
+  // select best model per dataset
   selectMultitumorModel(pyAnal, pyRes);
 
   // create new pyAnal and pyRes only containing selected models
   // Note: ndatasets may differ from previous structs (pyAnal & pyRes) depending on whether any
   // datasets were rejected
-  struct python_multitumor_analysis anal;
-  struct python_multitumor_result res;
+  struct python_multitumor_analysis anal{};
+  struct python_multitumor_result res{};
 
-  anal.n = pyAnal->n;
+  anal.BMD_type = pyAnal->BMD_type;
   anal.BMR = pyAnal->BMR;
   anal.alpha = pyAnal->alpha;
   anal.prior_cols = pyAnal->prior_cols;
+  anal.ndatasets = 0;
+
   pyRes->validResult = false;
   bool validModel = false;  // is a valid model selected for multitumor to run
+
   for (int dataset = 0; dataset < pyAnal->ndatasets; dataset++) {
     int selIndex = pyRes->selectedModelIndex[dataset];
     if (selIndex >= 0) {
       validModel = true;
-      std::vector<python_dichotomous_analysis> modGroup;
-      std::vector<python_dichotomous_model_result> modResGroup;
-      struct python_dichotomous_analysis modAnal;
-      struct python_dichotomous_model_result modRes;
+
+      const struct python_dichotomous_analysis &modAnal = pyAnal->models[dataset][selIndex];
+      const struct python_dichotomous_model_result &modRes = pyRes->models[dataset][selIndex];
 
       anal.nmodels.push_back(1);
-      modAnal = pyAnal->models[dataset][selIndex];
-      modGroup.push_back(modAnal);
       anal.degree.push_back(modAnal.degree);
-      anal.models.push_back(modGroup);
+      anal.models.push_back({modAnal});
       anal.n.push_back(modAnal.n);
       anal.ndatasets++;
 
       res.nmodels.push_back(1);
       res.selectedModelIndex.push_back(0);  // selected index is always zero since only one model
-      modRes = pyRes->models[dataset][selIndex];
-      modResGroup.push_back(modRes);
-      res.models.push_back(modResGroup);
+      res.models.push_back({modRes});
     }
   }
-  anal.ndatasets = anal.nmodels.size();
   res.ndatasets = anal.ndatasets;
 
   if (!validModel) {
     std::cout << "No valid models available for multitumor analysis" << std::endl;
+    pyRes->BMD = BMDS_MISSING;
+    pyRes->BMDL = BMDS_MISSING;
+    pyRes->BMDU = BMDS_MISSING;
+    pyRes->slopeFactor = BMDS_MISSING;
+    pyRes->combined_LL = BMDS_MISSING;
+    pyRes->combined_LL_const = BMDS_MISSING;
     return;
   }
 
@@ -6951,7 +6874,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSMultitumor(
   pyRes->slopeFactor = res.slopeFactor;
   pyRes->combined_LL = res.combined_LL;
   pyRes->combined_LL_const = res.combined_LL_const;
-  pyRes->validResult = true;
+  pyRes->validResult = std::isfinite(res.BMD) && res.BMD != BMDS_MISSING;
 }
 
 void selectMultitumorModel(
@@ -6976,103 +6899,100 @@ int selectBestMultitumorModel(
     std::vector<python_dichotomous_analysis> &analModels,
     std::vector<python_dichotomous_model_result> &resModels
 ) {
+  if (analModels.empty() || resModels.empty()) {
+    return BMDS_MISSING;
+  }
+
   double bmdDoseSRLimit = 2.0;      // scaled residual at BMD dose < value
   double controlDoseSRLimit = 2.0;  // scaled residual at control dose < value
   double pValueMin = 0.05;          // p-value > value
 
-  std::vector<bool> modelHitBoundary;  // checks whether specific model hit boundary
-  std::vector<bool> adequateFit;
-  bool anyHitBoundary = false;
-  bool anyAdequateFit = false;
+  std::vector<bool> modelHitBoundary(
+      analModels.size(), false
+  );  // checks whether specific model hit boundary
+  std::vector<bool> adequateFit(analModels.size(), false);
 
-  for (int i = 0; i < analModels.size(); i++) {
+  for (size_t i = 0; i < analModels.size(); i++) {
     // check parameter boundaries
-    modelHitBoundary.push_back(false);
-    std::vector<bool> bounded = resModels[i].bmdsRes.bounded;
-    for (int j = 0; j < bounded.size(); j++) {
-      if (bounded[j]) {
+    for (bool b : resModels[i].bmdsRes.bounded) {
+      if (b) {
         modelHitBoundary[i] = true;
+        break;
       }
     }
+
     // check adequate fit
     // 1. scaled residual at BMD dose < bmdDoseSRLimit
     // 2. scaled residual at control dose < controlDoseSRLimit
     // 3. If 1 & 2 are met, p-value > pValueMin
     // Note: these values are all currently hardcoded.  Need to account for/allow user changes
-    adequateFit.push_back(false);
-    if (resModels[i].getSRAtDose(resModels[i].bmdsRes.BMD, analModels[i].doses) < bmdDoseSRLimit &&
-        resModels[i].gof.residual[0] < controlDoseSRLimit && resModels[i].gof.p_value > pValueMin) {
-      adequateFit[i] = true;
+    if (resModels[i].bmdsRes.validResult && !resModels[i].gof.residual.empty()) {
+      double srAtBmd = resModels[i].getSRAtDose(resModels[i].bmdsRes.BMD, analModels[i].doses);
+      double srAtControl = resModels[i].gof.residual[0];
+      if (srAtBmd != BMDS_MISSING && std::fabs(srAtBmd) < bmdDoseSRLimit &&
+          std::fabs(srAtControl) < controlDoseSRLimit && resModels[i].gof.p_value > pValueMin) {
+        adequateFit[i] = true;
+      }
     }
   }
 
-  // first only examine models up to k-2
-  anyHitBoundary = false;
-  anyAdequateFit = false;
-  for (int i = 0; i < analModels.size() - 1; i++) {
-    if (modelHitBoundary[i]) {
-      anyHitBoundary = true;
-    }
-    if (adequateFit[i]) {
-      anyAdequateFit = true;
-    }
+  // first only examine models up to k-2 (all except highest-degree model when > 1 models exist)
+  size_t limit = (analModels.size() > 1) ? (analModels.size() - 1) : analModels.size();
+  bool anyHitBoundary = false;
+  bool anyAdequateFit = false;
+
+  for (size_t i = 0; i < limit; i++) {
+    if (modelHitBoundary[i]) anyHitBoundary = true;
+    if (adequateFit[i]) anyAdequateFit = true;
   }
 
   if (anyHitBoundary) {
     // at least one model had a parameter that hit a boundary
     // step 2 under SOP instructions
-    if (adequateFit[0] && adequateFit[1]) {
+    if (analModels.size() >= 2 && adequateFit[0] && adequateFit[1]) {
       // both linear and quadratic models fit
       if (!modelHitBoundary[0] && !modelHitBoundary[1]) {
         // choose model with lowest AIC
-        if (round_to(resModels[1].bmdsRes.AIC, BMDS_EPS) <
-            round_to(resModels[0].bmdsRes.AIC, BMDS_EPS)) {
-          return 1;
-        } else {
-          return 0;
-        }
+        return (round_to(resModels[1].bmdsRes.AIC, BMDS_EPS) <
+                round_to(resModels[0].bmdsRes.AIC, BMDS_EPS))
+                   ? 1
+                   : 0;
       } else {
         // choose model with lowest BMDL
-        if (round_to(resModels[1].bmdsRes.BMDL, BMDS_EPS) <
-            round_to(resModels[0].bmdsRes.BMDL, BMDS_EPS)) {
-          return 1;
-        } else {
-          return 0;
-        }
+        return (round_to(resModels[1].bmdsRes.BMDL, BMDS_EPS) <
+                round_to(resModels[0].bmdsRes.BMDL, BMDS_EPS))
+                   ? 1
+                   : 0;
       }
     } else if (adequateFit[0]) {
       // only linear fits
       return 0;
-    } else if (adequateFit[1]) {
+    } else if (analModels.size() >= 2 && adequateFit[1]) {
       // only quadratic fits
       return 1;
     } else {
       // neither fit - refer to SWG
       return BMDS_MISSING;
     }
-    // return 1;
 
   } else {
     // no models had a paramter hit the boundary
     // step 1 under SOP instructions
     if (anyAdequateFit) {
+      int bestIdx = BMDS_MISSING;
+      double bestAIC = std::numeric_limits<double>::infinity();
       // use lowest AIC model that adequately fits up to k-2 model (exclude k-1 model)
-      std::vector<double> modelAIC;
-      for (int i = 0; i < resModels.size() - 1; i++) {
-        modelAIC.push_back(resModels[i].bmdsRes.AIC);
+      for (size_t i = 0; i < limit; i++) {
+        if (adequateFit[i] && resModels[i].bmdsRes.AIC < bestAIC) {
+          bestAIC = resModels[i].bmdsRes.AIC;
+          bestIdx = static_cast<int>(i);
+        }
       }
-      // now find the lowest AIC
-      int index = std::distance(
-          std::begin(modelAIC), std::min_element(std::begin(modelAIC), std::end(modelAIC))
-      );
-      return index;
+      return bestIdx;
     } else {
       // no adequateFit models.  Examine k-1 model
-      if (adequateFit[analModels.size() - 1]) {
-        return analModels.size() - 1;  // use k-1 model
-      } else {
-        return BMDS_MISSING;  // no model selected
-      }
+      size_t lastIdx = analModels.size() - 1;
+      return adequateFit[lastIdx] ? static_cast<int>(lastIdx) : BMDS_MISSING;
     }
   }
 }
