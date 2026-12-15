@@ -239,9 +239,7 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev(
     unsigned n, const double *b, double *grad, void *data
 ) {
   // worry about the standard deviation here
-  start_data *sdata = (start_data *)data;
-
-  if (!sdata->isIncreasing) sdata->BMRF *= -1;
+  const auto *sdata = static_cast<const start_dataLN *>(data);
 
   Eigen::MatrixXd theta = sdata->theta;
   Eigen::MatrixXd theta_2 = theta;
@@ -250,13 +248,14 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev(
 
   Eigen::MatrixXd d(2, 1);
   d << 0.0, sdata->BMD;
-  Eigen::MatrixXd mu = mean(theta_2, d);
-  mu = exp(mu.array());
-  double temp = mu(1, 0) / mu(0, 0);
-  temp = 2.0 * log(log(temp) / sdata->BMRF);
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = sdata->isIncreasing ? sdata->BMRF : -sdata->BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  if (!(sigma > 0.0)) return INFINITY;
+  const double log_variance = 2.0 * log(sigma);
 
   // squared Euclidean distance for the remaining parameters
-  double returnV = pow(temp - theta(n - 1, 0), 2.0);
+  double returnV = pow(log_variance - theta(n - 1, 0), 2.0);
   for (int i = 0; i < n - 1; i++) returnV += pow(b[i] - theta(i, 0), 2.0);
 
   return returnV;
@@ -265,21 +264,16 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev(
 std::vector<double> lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev_clean(
     std::vector<double> x, double BMRF, double BMD, bool isIncreasing
 ) {
-  if (!isIncreasing) BMRF *= -1;
-
   Eigen::MatrixXd theta_2(x.size(), 1);
 
   for (int i = 0; i < x.size(); i++) theta_2(i, 0) = x[i];
 
   Eigen::MatrixXd d(2, 1);
   d << 0.0, BMD;
-  Eigen::MatrixXd mu = mean(theta_2, d);
-  mu = exp(mu.array());
-
-  double temp = mu(1, 0) / mu(0, 0);
-  temp = 2.0 * log(log(temp) / BMRF);
-
-  x[x.size() - 1] = temp;
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = isIncreasing ? BMRF : -BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  x[x.size() - 1] = 2.0 * log(sigma);
   return x;
 }
 

@@ -416,6 +416,24 @@ def test_bayesian_normal_expm5_gof_degrees_of_freedom():
     assert model.structs.result.total_df == pytest.approx(len(doses) - 5.0, abs=0.01)
 
 
+@pytest.mark.parametrize(
+    "model_class, expected",
+    [
+        (continuous.ExponentialM3, (82.74, 89.15, 96.60)),
+        (continuous.ExponentialM5, (58.48, 70.20, 82.75)),
+    ],
+)
+def test_decreasing_lognormal_stddev_profile(cdataset, model_class, expected):
+    settings = dict(
+        disttype=DistType.log_normal,
+        bmr_type=ContinuousRiskType.StandardDeviation,
+        bmr=1.0,
+        is_increasing=False,
+    )
+    result = model_class(cdataset, settings).execute()
+    assert (result.bmdl, result.bmd, result.bmdu) == pytest.approx(expected, abs=0.005)
+
+
 def test_decreasing_lognormal():
     ds = pybmds.ContinuousDataset(
         doses=[0, 10, 50, 100, 250],
