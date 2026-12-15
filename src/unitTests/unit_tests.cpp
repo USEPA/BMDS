@@ -1,9 +1,12 @@
 // unit_tests.cpp
 #include "unit_tests.h"
 
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
+#include "DichLogisticBMD_NC.h"
+#include "DichProbitBMD_NC.h"
 #include "IDPrior.h"
 #include "assert.h"
 #include "bmd_calculate.h"
@@ -12,6 +15,41 @@
 #include "normal_POWER_NC.h"
 
 namespace {
+
+template <class Constraint, class CDF>
+void check_added_risk_bounds(
+    double (*residual)(Eigen::MatrixXd, void *), CDF cdf, const char *failure
+) {
+  Eigen::MatrixXd theta(1, 1);
+  for (double intercept : {-2.0, -0.5, 0.0}) {
+    theta(0, 0) = intercept;
+    for (double dose : {0.25, 10.0, 100.0}) {
+      for (double bmr : {0.01, 0.1, 0.25}) {
+        for (bool lower : {true, false}) {
+          Constraint bound{dose, bmr, lower, 0.2};
+          // Recover the implied slope from lower - beta or beta - upper.
+          const double value = residual(theta, &bound);
+          const double beta = bound.inequality + (lower ? -value : value);
+          const double risk = cdf(intercept + beta * dose) - cdf(intercept);
+          if (!std::isfinite(risk) || std::abs(risk - bmr) > 1e-10) {
+            throw std::runtime_error(failure);
+          }
+        }
+      }
+    }
+  }
+}
+
+void added_risk_bounds_test() {
+  check_added_risk_bounds<logistic_inequality>(
+      LOGISTIC_BMD_ADDED_NC_INEQUALITY, [](double x) { return 1.0 / (1.0 + std::exp(-x)); },
+      "Logistic slope bound does not reproduce added risk"
+  );
+  check_added_risk_bounds<probit_inequality>(
+      PROBIT_BMD_ADDED_NC_INEQUALITY, [](double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); },
+      "Probit slope bound does not reproduce added risk"
+  );
+}
 
 void continuous_variance_rescaling_test() {
   constexpr double background = 4.0;
@@ -51,6 +89,7 @@ void continuous_variance_rescaling_test() {
 
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
+  added_risk_bounds_test();
   continuous_variance_rescaling_test();
   objfunc_test();
   // Nlogist_probs_test();

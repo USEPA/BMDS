@@ -72,6 +72,13 @@ class TestBmdModelDichotomous:
         probabilities = model.dr_curve(np.asarray(model.dataset.doses), result.parameters.values)
         assert result.gof.expected == pytest.approx(probabilities * np.asarray(model.dataset.ns))
 
+    def test_probit_added_risk_bmdl(self, ddataset2):
+        model = dichotomous.Probit(
+            dataset=ddataset2, settings=dict(bmr_type=DichotomousRiskType.AddedRisk, bmr=0.1)
+        )
+
+        assert model.execute().bmdl == pytest.approx(58.669714, rel=0.005)
+
     def test_risk_type(self, ddataset2):
         # Allow for small differences in the calculated confidence limits.
         tolerance = 0.005
