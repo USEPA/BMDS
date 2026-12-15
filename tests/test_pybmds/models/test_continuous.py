@@ -358,6 +358,29 @@ def test_increasing_lognormal(cdataset2):
             session.add_model(model, settings)
 
 
+@pytest.mark.parametrize(
+    "model_class,disttype",
+    [
+        (continuous.Polynomial, DistType.normal),
+        (continuous.ExponentialM3, DistType.normal),
+        (continuous.ExponentialM5, DistType.normal),
+        (continuous.ExponentialM3, DistType.log_normal),
+        (continuous.ExponentialM5, DistType.log_normal),
+    ],
+)
+@pytest.mark.parametrize("increasing,target", [(True, 14.0), (False, 1.5)])
+def test_point_estimate(cdataset, cdataset3, model_class, disttype, increasing, target):
+    model = model_class(
+        cdataset3 if increasing else cdataset,
+        dict(disttype=disttype, bmr_type=ContinuousRiskType.PointEstimate, bmr=target),
+    )
+    result = model.execute()
+    assert result.has_completed
+    assert 0 < result.bmdl < result.bmd < result.bmdu < np.inf
+    response = model.dr_curve(np.array([result.bmd]), result.parameters.values)
+    assert response[0] == pytest.approx(target, rel=1e-5)
+
+
 def test_lognormal_gof_uses_log_variance():
     doses = np.array([0.0, 0.07, 0.15, 0.25, 0.38, 0.54, 0.72, 0.85, 1.0])
     means = 9.19 * (3 - 2 * np.exp(-((2.4 * doses) ** 1.4)))
