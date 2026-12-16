@@ -8,6 +8,7 @@
 #include "DichLogisticBMD_NC.h"
 #include "DichProbitBMD_NC.h"
 #include "IDPrior.h"
+#include "IDPriorMCMC.h"
 #include "assert.h"
 #include "bmd_calculate.h"
 #include "bmds_helper.h"
@@ -51,6 +52,29 @@ void added_risk_bounds_test() {
   );
 }
 
+template <class Prior>
+void prior_mean_shift_test() {
+  // Lognormal bounds apply after exponentiating the shifted log mean.
+  Eigen::MatrixXd spec{{iid_normal, 0.0, 1.0, -1.0, 1.0},
+                       {iid_lognormal, 0.0, 1.0, 1.0, 2.0},
+                       {iid_mle, 0.0, 0.0, -1.0, 1.0}};
+  Prior prior(spec);
+  for (int i = 0; i < spec.rows(); ++i) {
+    prior.add_mean_prior(0.5, i);
+  }
+  spec(0, 1) = spec(1, 1) = 0.5;
+  if (!prior.get_prior().isApprox(spec)) {
+    throw std::runtime_error("Only in-bounds normal and lognormal means should shift");
+  }
+  for (int i = 0; i < 2; ++i) {
+    prior.add_mean_prior(1.0, i);
+    prior.add_mean_prior(-2.0, i);
+  }
+  if (!prior.get_prior().isApprox(spec)) {
+    throw std::runtime_error("Out-of-bounds shifts must leave priors unchanged");
+  }
+}
+
 void continuous_variance_rescaling_test() {
   constexpr double background = 4.0;
   constexpr double max_dose = 8.0;
@@ -90,6 +114,8 @@ void continuous_variance_rescaling_test() {
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
   added_risk_bounds_test();
+  prior_mean_shift_test<IDPrior>();
+  prior_mean_shift_test<IDPriorMCMC>();
   continuous_variance_rescaling_test();
   objfunc_test();
   // Nlogist_probs_test();
