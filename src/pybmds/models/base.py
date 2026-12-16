@@ -350,6 +350,19 @@ class BmdModelAveraging(abc.ABC):
         self.settings = self.get_model_settings(initial_settings)
         self.results: BaseModel | None = None
 
+    def _model_weights(self) -> np.ndarray:
+        """Normalize session weights after selecting and ordering eligible models."""
+        weights = np.asarray(self.session.ma_weights, dtype=float)
+        self.session._validate_ma_weights(weights)
+        if weights.shape == (len(self.session.models),):
+            weights = weights[[self.session.models.index(model) for model in self.models]]
+        elif weights.shape != (len(self.models),):
+            raise ValueError("Model weights must match the session or eligible models.")
+        total = weights.sum()
+        if total == 0:
+            raise ValueError("Eligible models must have at least one positive weight.")
+        return weights / total
+
     @abc.abstractmethod
     def get_model_settings(self, settings: InputModelSettings) -> BaseModel: ...
 

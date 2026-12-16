@@ -2730,12 +2730,31 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
   convertToPythonDichoRes(&res, pyRes);
 }
 
+static void validateModelPriors(const std::vector<double> &priors) {
+  // LOUD permits omitted priors for equal weighting.
+  if (priors.empty()) return;
+  double total = 0.0;
+  for (double prior : priors) {
+    if (!std::isfinite(prior) || prior < 0.0 || prior > 1.0) {
+      throw std::invalid_argument("Model weights must be finite and between 0 and 1 inclusive.");
+    }
+    total += prior;
+  }
+  if (total == 0.0) {
+    throw std::invalid_argument("Model averaging requires at least one positive weight.");
+  }
+  if (std::abs(total - 1.0) > 1e-8) {
+    throw std::invalid_argument("Model weights must sum to 1.");
+  }
+}
+
 void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
   if (pyMA == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to pythonBMDSDichoMA");
   }
+  validateModelPriors(pyMA->modelPriors);
 
   // Validate counts before allocating any buffers
   if (pyMA->nmodels < 0 || pyRes->nmodels < 0 || pyRes->dist_numE < 0) {
@@ -5765,6 +5784,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
   validateLoudSamplingSettings(pyMA->pyDA.samples, pyMA->pyDA.burnin, pyMA->pyDA.chains);
+  validateModelPriors(pyMA->modelPriors);
   Eigen::VectorXd D1 =
       Eigen::Map<Eigen::VectorXd>(pyMA->pyDA.doses.data(), pyMA->pyDA.doses.size());
   Eigen::VectorXd N =
@@ -6054,6 +6074,7 @@ void calcLoudWeights(
   if (!modelPriors.empty() && modelPriors.size() != weights.size()) {
     throw std::invalid_argument("LOUD model priors must match the number of models.");
   }
+  validateModelPriors(modelPriors);
   std::vector<bool> usable(weights.size(), false);
   double max_weight = -DBL_MAX;
 
@@ -6061,9 +6082,6 @@ void calcLoudWeights(
     usable[i] = isValid[i] && std::isfinite(weights[i]) && weights[i] != BMDS_MISSING;
     if (!modelPriors.empty()) {
       const double prior = modelPriors[i];
-      if (!std::isfinite(prior) || prior < 0.0) {
-        throw std::invalid_argument("LOUD model priors must be finite and nonnegative.");
-      }
       usable[i] = usable[i] && prior > 0.0;
       if (usable[i]) {
         // Apply the prior before normalizing the log-scale scores.
@@ -6239,6 +6257,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_continuousMA_analysis *pyMA, struct python_continuousMA_result *pyRes
 ) {
   validateLoudSamplingSettings(pyMA->pyCA.samples, pyMA->pyCA.burnin, pyMA->pyCA.chains);
+  validateModelPriors(pyMA->modelPriors);
   // validate models and dist types
   if (pyMA->models.size() != pyMA->loud_dist_type.size()) {
     std::cout

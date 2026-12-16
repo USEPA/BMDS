@@ -226,6 +226,69 @@ class TestSession:
     #     session.execute_and_recommend()
     #     assert session.model_average is not None
 
+    @pytest.mark.parametrize(
+        "weights, message",
+        [
+            ([1.1, 0], "between 0 and 1"),
+            ([-0.1, 1], "between 0 and 1"),
+            ([np.nan, 1], "finite"),
+            ([np.inf, 0], "finite"),
+            ([0.3, 0.4], "sum to 1"),
+            ([0.6, 0.6], "sum to 1"),
+        ],
+    )
+    def test_ma_rejects_invalid_probabilities(self, ddataset2, weights, message):
+        session = pybmds.Session(ddataset2)
+        for model in (Models.Logistic, Models.Probit):
+            session.add_model(model, {"priors": PriorClass.bayesian})
+        with pytest.raises(ValueError, match=message):
+            session.add_model_averaging(weights=weights)
+
+    def test_ma_rejects_zero_weights_after_filtering(self, cdataset2):
+        session = pybmds.Session(cdataset2)
+        session.add_model(Models.Linear)
+        session.add_model(Models.Power, {"priors": PriorClass.bayesian_loud})
+        # Linear is excluded from the continuous model average.
+        session.add_model_averaging(weights=[1, 0])
+        with pytest.raises(ValueError, match="at least one positive weight"):
+            session.model_average.execute()
+
+    @pytest.mark.parametrize(
+        "continuous, priors",
+        [
+            (True, PriorClass.bayesian_loud),
+            (False, PriorClass.bayesian_loud),
+            (False, PriorClass.bayesian),
+        ],
+    )
+    def test_ma_rejects_all_zero_weights(self, continuous, priors, cdataset2, ddataset2):
+        session = pybmds.Session(cdataset2 if continuous else ddataset2)
+        models = (Models.Power, Models.Hill) if continuous else (Models.Logistic, Models.Probit)
+        settings = dict(priors=priors)
+        if priors == PriorClass.bayesian_loud:
+            settings.update(samples=1000, burnin=100, seed=421)
+        for model in models:
+            session.add_model(model, settings)
+
+        with pytest.raises(ValueError, match="at least one positive weight"):
+            session.add_model_averaging(weights=[0, 0])
+
+        session.add_model_averaging(weights=[1, 0])
+        session.execute()
+        average = session.model_average
+        np.testing.assert_array_equal(average.results.priors, average.results.posteriors)
+
+        # Direct native callers can bypass session validation.
+        for weights, message in (
+            ([0, 0], "at least one positive weight"),
+            ([1.1, 0], "between 0 and 1"),
+            ([0.3, 0.4], "sum to 1"),
+            ([0.6, 0.6], "sum to 1"),
+        ):
+            average.structs.average.modelPriors = weights
+            with pytest.raises(ValueError, match=message):
+                average.structs.execute()
+
     def test_dichotomous_ma_rejects_mixed_priors(self, ddataset2):
         session = pybmds.Session(dataset=ddataset2)
         session.add_model(Models.Logistic, {"priors": PriorClass.bayesian})
