@@ -1426,7 +1426,6 @@ void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *
   std::vector<double> temp_adj(res->nparms);
   double *adj = temp_adj.data();  // adjustments for transformed parameters
   int diagInd = 0;                // 1d index of 2d diagonal location
-  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1436,22 +1435,17 @@ void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *
     }
   }
 
-  // now check if parameters were transformed and modify adj values accordingly
-  // if transformed, then multiply adj * derivative of transform (at parm value)
+  // rescale_contParms already exponentiated these estimates. The derivative of exp
+  // is the reported value, so multiply the log-scale standard error by it once.
   switch (res->model) {
     case cont_model::hill:
     case cont_model::power:
     case cont_model::funl:
     case cont_model::polynomial:
-      // rescale alpha  //at this point alpha has already been rescaled, so no need to use exp(parm)
-      // since actual parm is ln(alpha), then gprime(theta) = exp(theta) = exp(ln(alpha)) = alpha
-      tmp = res->parms[res->nparms - 1];
-      adj[res->nparms - 1] = adj[res->nparms - 1] * tmp * tmp;
+      adj[res->nparms - 1] = res->parms[res->nparms - 1];  // alpha
       break;
     case cont_model::exp_5:
-      // rescale c
-      // tmp = exp(res->parms[2]);
-      // adj[2] = adj[2]*tmp*tmp;
+      adj[2] = res->parms[2];  // c
       break;
     default:
       break;
