@@ -153,7 +153,8 @@ void estimate_ma_laplace(
  *                  that use the exact same estimation algorithms for continuous data.
  */
 void estimate_sm_laplace(
-    dichotomous_analysis *DA, dichotomous_model_result *res, bool do_a_rescale = true
+    dichotomous_analysis *DA, dichotomous_model_result *res, bool do_a_rescale = true,
+    Eigen::MatrixXd *fit_cov = nullptr
 );
 
 /* Function: estimate_sm_mcmc

@@ -2074,7 +2074,9 @@ void estimate_ma_MCMC(
 }
 
 /*estimate a single model using laplace/profile likelihood*/
-void estimate_sm_laplace(continuous_analysis *CA, continuous_model_result *res, bool isFast) {
+void estimate_sm_laplace(
+    continuous_analysis *CA, continuous_model_result *res, bool isFast, Eigen::MatrixXd *fit_cov
+) {
   // standardize the data
 
   int n_rows = CA->n;
@@ -2304,6 +2306,7 @@ void estimate_sm_laplace(continuous_analysis *CA, continuous_model_result *res, 
   ///////////////////////////////////////////////////////
   // NOTE: need to rescale the covariance first
 
+  if (fit_cov) *fit_cov = b.COV;
   b.COV = rescale_cov_matrix(b.COV, b.MAP_ESTIMATE, CA->model, max_dose, 1.0, false, CA->degree);
 
   b.MAP_ESTIMATE = rescale_parms(b.MAP_ESTIMATE, CA->model, max_dose, 1.0, false, CA->degree);

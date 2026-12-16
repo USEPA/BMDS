@@ -285,7 +285,8 @@ void estimate_sm_mcmc(
 }
 
 void estimate_sm_laplace(
-    dichotomous_analysis *DA, dichotomous_model_result *res, bool do_a_rescale
+    dichotomous_analysis *DA, dichotomous_model_result *res, bool do_a_rescale,
+    Eigen::MatrixXd *fit_cov
 ) {
   ///////////////////////////////////
   Eigen::MatrixXd Y(DA->n, 2);
@@ -424,6 +425,7 @@ void estimate_sm_laplace(
     default:
       break;
   }
+  if (fit_cov) *fit_cov = a.COV;
   if (do_a_rescale) {
     rescale_var_matrix(&a.COV, a.MAP_ESTIMATE, (dich_model)DA->model, max_dose);
 

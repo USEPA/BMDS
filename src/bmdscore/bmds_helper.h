@@ -856,13 +856,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 void additional_dicho_calcs(
     struct dichotomous_analysis *anal, struct dichotomous_model_result *res,
     struct dichotomous_GOF *gof, struct BMDS_results *bmdsRes, struct dicho_AOD *bmdsAOD,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov = nullptr
 );
 
 void additional_cont_calcs(
     struct continuous_analysis *GOFanal, struct continuous_model_result *res,
     struct continuous_GOF *gof, struct BMDS_results *bmdsRes, struct continuous_AOD *bmdsAOD,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov = nullptr
 );
 void continuous_expectation_LOUD(
     const continuous_analysis *CA, const continuous_model_result *MR,

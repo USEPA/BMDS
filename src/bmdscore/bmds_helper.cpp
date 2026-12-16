@@ -1118,10 +1118,13 @@ void BMDS_ENTRY_API __stdcall runBMDSDichoAnalysis(
   bmdsRes->bounded.resize(anal->parms);
   fill(bmdsRes->bounded.begin(), bmdsRes->bounded.end(), false);
 
-  estimate_sm_laplace_dicho(anal, res, true);
+  Eigen::MatrixXd fit_cov;
+  estimate_sm_laplace(anal, res, true, &fit_cov);
 
   bool isLoud = false;
-  additional_dicho_calcs(anal, res, gof, bmdsRes, bmdsAOD, countAllParmsOnBoundary, &isLoud);
+  additional_dicho_calcs(
+      anal, res, gof, bmdsRes, bmdsAOD, countAllParmsOnBoundary, &isLoud, &fit_cov
+  );
 
   // compare Matt's BMD to BMD from CDF
   if (abs(bmdsRes->BMD - res->bmd) > BMDS_EPS) {
@@ -1350,10 +1353,11 @@ void BMDS_ENTRY_API __stdcall runBMDSContAnalysis(
     }
   }
 
-  estimate_sm_laplace_cont(anal, res);
+  Eigen::MatrixXd fit_cov;
+  estimate_sm_laplace(anal, res, false, &fit_cov);
 
   bool isLoud = false;
-  additional_cont_calcs(anal, res, gof, bmdsRes, aod, countAllParmsOnBoundary, &isLoud);
+  additional_cont_calcs(anal, res, gof, bmdsRes, aod, countAllParmsOnBoundary, &isLoud, &fit_cov);
 
   rescale_contParms(anal->model, anal->parms, res->parms);
   // rescale_contParms(anal, res->parms);
@@ -3934,10 +3938,35 @@ void fit_Loud(const struct fitInput *loudIn, struct fitResult *loudOut, long see
   }
 }
 
+template <class Analysis, class Result>
+static double calcBICEquiv(const Analysis *anal, const Result *res, const Eigen::MatrixXd *fit_cov) {
+  const int k = res->nparms;
+  if (k <= 0 || !std::isfinite(res->max) || res->max == BMDS_MISSING) return BMDS_MISSING;
+  const bool bayesian = std::any_of(
+      anal->prior, anal->prior + anal->parms, [](double type) { return type != iid_mle; }
+  );
+  if (!bayesian) {
+    // Preserve the historical frequentist statistic on the reported dose scale.
+    Eigen::Map<const Eigen::MatrixXd> cov(res->cov, k, k);
+    const double det = cov.determinant();
+    if (!std::isfinite(det) || det <= 0.0) return BMDS_MISSING;
+    return -(0.5 * k * log(2.0 * M_PI) + res->max + 0.5 * log(det));
+  }
+
+  // Laplace approximation to -log p(data). The negative log posterior and
+  // covariance must use the same parameterization, before dose rescaling.
+  if (!fit_cov || fit_cov->rows() != k || fit_cov->cols() != k || !fit_cov->allFinite())
+    return BMDS_MISSING;
+  Eigen::LLT<Eigen::MatrixXd> chol(*fit_cov);
+  if (chol.info() != Eigen::Success) return BMDS_MISSING;
+  const double half_log_det = chol.matrixLLT().diagonal().array().log().sum();
+  return res->max - 0.5 * k * log(2.0 * M_PI) - half_log_det;
+}
+
 void additional_cont_calcs(
     struct continuous_analysis *anal, struct continuous_model_result *res,
     struct continuous_GOF *gof, struct BMDS_results *bmdsRes, struct continuous_AOD *aod,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov
 ) {
   // if not suff_stat, then convert
   struct continuous_analysis GOFanal;
@@ -4072,18 +4101,7 @@ void additional_cont_calcs(
     bmdsRes->BMDL = BMDS_MISSING;
     bmdsRes->BMDU = BMDS_MISSING;
   } else {
-    // calculate bayesian BIC_equiv
-    Eigen::MatrixXd cov(res->nparms, res->nparms);
-    int row = 0;
-    int col = 0;
-    for (int i = 0; i < res->nparms * res->nparms; i++) {
-      col = i / res->nparms;
-      row = i - col * res->nparms;
-      cov(row, col) = res->cov[i];
-    }
-    bmdsRes->BIC_equiv =
-        res->nparms / 2.0 * log(2.0 * M_PI) + res->max + 0.5 * log(max(0.0, cov.determinant()));
-    bmdsRes->BIC_equiv = -1 * bmdsRes->BIC_equiv;
+    bmdsRes->BIC_equiv = calcBICEquiv(anal, res, fit_cov);
     collect_cont_bmd_values(&GOFanal, res, bmdsRes, *countAllParmsOnBoundary);
 
     calcContAIC(anal, res, bmdsRes, *countAllParmsOnBoundary);
@@ -4197,7 +4215,7 @@ void continuous_expectation_LOUD(
 void additional_dicho_calcs(
     struct dichotomous_analysis *anal, struct dichotomous_model_result *res,
     struct dichotomous_GOF *gof, struct BMDS_results *bmdsRes, struct dicho_AOD *bmdsAOD,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov
 ) {
   struct dichotomous_PGOF_data gofData;
   gofData.n = anal->n;
@@ -4260,19 +4278,7 @@ void additional_dicho_calcs(
     bmdsRes->chisq += gofRes.residual[i] * gofRes.residual[i];
   }
 
-  // calculate bayesian BIC_equiv
-  Eigen::MatrixXd cov(res->nparms, res->nparms);
-  int row = 0;
-  int col = 0;
-  for (int i = 0; i < res->nparms * res->nparms; i++) {
-    col = i / res->nparms;
-    row = i - col * res->nparms;
-    cov(row, col) = res->cov[i];
-  }
-
-  bmdsRes->BIC_equiv =
-      res->nparms / 2.0 * log(2.0 * M_PI) + res->max + 0.5 * log(max(0.0, cov.determinant()));
-  bmdsRes->BIC_equiv = -1 * bmdsRes->BIC_equiv;
+  bmdsRes->BIC_equiv = *isLoud ? BMDS_MISSING : calcBICEquiv(anal, res, fit_cov);
 
   // calculate dichtomous analysis of deviance
   struct dichotomous_aod aod;

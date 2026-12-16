@@ -14,6 +14,30 @@ from pybmds.types.priors import ModelPriors, Prior
 
 
 class TestBmdModelDichotomous:
+    def test_logistic_negative_log_marginal_likelihood(self, ddataset2):
+        model = dichotomous.Logistic(ddataset2, dict(priors=PriorClass.bayesian))
+        result = model.execute()
+        # Independently evaluate the binomial log likelihood and the normal and
+        # lognormal priors on the standardized dose scale used during fitting.
+        scale = max(ddataset2.doses)
+        x = np.asarray(ddataset2.doses) / scale
+        a, slope = result.parameters.values
+        b = slope * scale
+        eta = a + b * x
+        n = np.asarray(ddataset2.ns)
+        log_likelihood = np.sum(ddataset2.incidences * eta - n * np.logaddexp(0, eta))
+        log_prior = -(a**2 + np.log(b) ** 2) / 8 - np.log(8 * np.pi * b)
+
+        # Analytic negative log posterior Hessian, independent of the fitted covariance.
+        p = 1 / (1 + np.exp(-eta))
+        design = np.column_stack((np.ones_like(x), x))
+        hessian = design.T @ np.diag(n * p * (1 - p)) @ design
+        hessian += np.diag([0.25, (-0.75 - 0.25 * np.log(b)) / b**2])
+        expected = (
+            -log_likelihood - log_prior - np.log(2 * np.pi) + np.linalg.slogdet(hessian)[1] / 2
+        )
+        assert result.fit.bic_equiv == pytest.approx(expected, abs=1e-3)
+
     def test_get_param_names(self, ddataset2):
         # test normal model case
         model = dichotomous.Gamma(dataset=ddataset2)

@@ -21,6 +21,18 @@ def loud_dma_dataset():
 
 
 class TestDichotomousMa:
+    def test_bayesian_marginal_likelihood_reproduces_model_weights(self, ddataset2):
+        session = pybmds.Session(ddataset2)
+        for model in (pybmds.Models.Logistic, pybmds.Models.Probit, pybmds.Models.Gamma):
+            session.add_model(model, dict(priors=PriorClass.bayesian))
+        session.add_model_averaging(weights=[0.2, 0.3, 0.5])
+        session.execute()
+        scores = np.array([model.results.fit.bic_equiv for model in session.models])
+        weights = session.ma_weights * np.exp(scores.min() - scores)
+        np.testing.assert_allclose(
+            session.model_average.results.posteriors, weights / weights.sum()
+        )
+
     def test_model_settings_accept_defaults_instances_and_dicts(self):
         defaults = BmdModelAveragingDichotomous.get_model_settings(None, None)
         assert isinstance(defaults, DichotomousModelSettings)

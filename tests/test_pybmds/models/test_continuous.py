@@ -467,6 +467,25 @@ def test_exp3_objective_excludes_unused_c_prior(expm5_dataset, disttype):
     assert fit(2.0) == pytest.approx(fit(1.0), abs=1e-5)
 
 
+def test_bayesian_expm5_marginal_likelihood_is_dose_scale_invariant(expm5_dataset):
+    settings = dict(disttype=DistType.normal, priors=PriorClass.bayesian)
+    model = continuous.ExponentialM5(expm5_dataset, settings)
+    result = model.execute()
+    # The fixture's maximum dose is one, so the reported covariance is on the fit scale.
+    cov = result.parameters.cov
+    expected = model.structs.result.max - np.linalg.slogdet(2 * np.pi * cov)[1] / 2
+    assert result.fit.bic_equiv == pytest.approx(expected, abs=1e-6)
+
+    scaled = pybmds.ContinuousDataset(
+        doses=np.asarray(expm5_dataset.doses) * 200,
+        ns=expm5_dataset.ns,
+        means=expm5_dataset.means,
+        stdevs=expm5_dataset.stdevs,
+    )
+    scaled_result = continuous.ExponentialM5(scaled, settings).execute()
+    assert scaled_result.fit.bic_equiv == pytest.approx(expected, abs=1e-5)
+
+
 def test_bayesian_normal_expm5_gof_degrees_of_freedom(expm5_dataset):
     model = continuous.ExponentialM5(
         expm5_dataset, dict(disttype=DistType.normal, priors=PriorClass.bayesian)
