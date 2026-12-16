@@ -451,6 +451,22 @@ def test_exponentiated_parameter_intervals(expm5_dataset, model_class, parameter
     assert params.upper_ci[i] == pytest.approx(estimate + 1.959964 * expected_se)
 
 
+@pytest.mark.parametrize("disttype", [DistType.normal, DistType.log_normal])
+def test_exp3_objective_excludes_unused_c_prior(expm5_dataset, disttype):
+    def fit(stdev):
+        model = continuous.ExponentialM3(
+            expm5_dataset, dict(disttype=disttype, priors=PriorClass.bayesian)
+        )
+        model.settings.priors = model.settings.priors.model_copy(deep=True)
+        model.settings.priors.update("c", stdev=stdev)
+        result = model.execute()
+        assert result.has_completed
+        return model.structs.result.max
+
+    # Doubling the unused prior's SD would add log(2) to the uncorrected objective.
+    assert fit(2.0) == pytest.approx(fit(1.0), abs=1e-5)
+
+
 def test_bayesian_normal_expm5_gof_degrees_of_freedom(expm5_dataset):
     model = continuous.ExponentialM5(
         expm5_dataset, dict(disttype=DistType.normal, priors=PriorClass.bayesian)

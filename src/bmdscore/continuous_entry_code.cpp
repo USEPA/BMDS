@@ -636,6 +636,19 @@ void removeCol(Eigen::MatrixXd &matrix, unsigned int colToRemove) {
   matrix.conservativeResize(numRows, numCols);
 }
 
+static void remove_exp3_c(
+    const Eigen::MatrixXd &prior, double &map, Eigen::MatrixXd &estimate, Eigen::MatrixXd &cov
+) {
+  // Exp3 shares Exp5's parameter layout, but c contributes only its prior to the objective.
+  if (prior(2, 0) != iid_mle) {
+    IDPrior c_prior(prior.row(2));
+    map -= c_prior.neg_log_prior(estimate.row(2));
+  }
+  removeRow(estimate, 2);
+  removeRow(cov, 2);
+  removeCol(cov, 2);
+}
+
 bmd_analysis laplace_logNormal(
     Eigen::MatrixXd Y, Eigen::MatrixXd X, Eigen::MatrixXd prior, contbmd riskType, cont_model CM,
     bool is_increasing, double bmrf, double bk_prob, double alpha, double step_size,
@@ -709,9 +722,7 @@ bmd_analysis laplace_logNormal(
           );
         }
       }
-      removeRow(a.MAP_ESTIMATE, 2);
-      removeRow(a.COV, 2);
-      removeCol(a.COV, 2);
+      remove_exp3_c(prior, a.MAP, a.MAP_ESTIMATE, a.COV);
       break;
     case cont_model::exp_5:
     default:
@@ -877,9 +888,7 @@ bmd_analysis laplace_Normal(
           );
         }
       }
-      removeRow(a.MAP_ESTIMATE, 2);
-      removeRow(a.COV, 2);
-      removeCol(a.COV, 2);
+      remove_exp3_c(prior, a.MAP, a.MAP_ESTIMATE, a.COV);
       break;
     case cont_model::exp_5:
 #ifdef R_COMPILATION
@@ -1464,10 +1473,7 @@ mcmcSamples mcmc_logNormal(
           Y, X, prior, fixedB, fixedV, is_increasing, bk_prob, suff_stat, bmrf, riskType, alpha,
           samples, adverseR, initV
       );
-      // remove the third entry
-      removeRow(a.map_cov, 2);
-      removeCol(a.map_cov, 2);
-      removeRow(a.map_estimate, 2);
+      remove_exp3_c(prior, a.map, a.map_estimate, a.map_cov);
       break;
     case cont_model::exp_5:
     default:
@@ -1548,10 +1554,7 @@ mcmcSamples mcmc_Normal(
           Y, X, prior, fixedB, fixedV, is_increasing, bk_prob, suff_stat, bmrf, riskType, bConstVar,
           alpha, samples, adverseR, initV
       );
-      // remove the third entry
-      removeRow(a.map_cov, 2);
-      removeCol(a.map_cov, 2);
-      removeRow(a.map_estimate, 2);
+      remove_exp3_c(prior, a.map, a.map_estimate, a.map_cov);
 
       break;
     case cont_model::exp_5:
