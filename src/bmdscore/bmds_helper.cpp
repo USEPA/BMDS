@@ -2102,7 +2102,8 @@ void clean_nested_results(struct python_nested_result *res) {
   cleanDouble(&res->litter.chiSq);
 
   // nestedReducedData
-  for (int i = 0; i < numRows; i++) {
+  int numGroups = res->reduced.dose.size();
+  for (int i = 0; i < numGroups; i++) {
     cleanDouble(&res->reduced.dose[i]);
     cleanDouble(&res->reduced.propAffect[i]);
     cleanDouble(&res->reduced.lowerConf[i]);
@@ -8086,11 +8087,11 @@ void Nested_Bootstrap(
     for (int k = 0; k < percentiles.size(); k++) {
       double temp = percentiles[k] * iterations;
       if ((ceilf(temp) == temp) && (floorf(temp) == temp)) {
-        perloc = (int)temp;
-        pctTemp[k] = SR_newsqsum[l][perloc];
+        perloc = std::max(1, std::min((int)temp, iterations));
+        pctTemp[k] = SR_newsqsum[l][perloc - 1];
       } else {
-        perloc = (int)ceilf(temp);
-        pctTemp[k] = (SR_newsqsum[l][perloc] + SR_newsqsum[l][perloc + 1]) / 2.0;
+        perloc = std::max(1, std::min((int)ceilf(temp), iterations - 1));
+        pctTemp[k] = (SR_newsqsum[l][perloc - 1] + SR_newsqsum[l][perloc]) / 2.0;
       }
     }
     pyRes->boot.perc50[l] = pctTemp[0];
