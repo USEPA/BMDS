@@ -511,7 +511,10 @@ def test_decreasing_lognormal_stddev_profile(cdataset, model_class, expected):
         is_increasing=False,
     )
     result = model_class(cdataset, settings).execute()
-    assert (result.bmdl, result.bmd, result.bmdu) == pytest.approx(expected, abs=0.005)
+    # The profile bounds are interpolated from a grid with 2.5% dose steps.
+    assert result.bmdl == pytest.approx(expected[0], rel=0.002)
+    assert result.bmd == pytest.approx(expected[1], abs=0.005)
+    assert result.bmdu == pytest.approx(expected[2], rel=0.002)
 
 
 def test_decreasing_lognormal():
