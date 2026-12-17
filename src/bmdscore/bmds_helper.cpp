@@ -2102,7 +2102,8 @@ void clean_nested_results(struct python_nested_result *res) {
   cleanDouble(&res->litter.chiSq);
 
   // nestedReducedData
-  for (int i = 0; i < numRows; i++) {
+  int numGroups = res->reduced.dose.size();
+  for (int i = 0; i < numGroups; i++) {
     cleanDouble(&res->reduced.dose[i]);
     cleanDouble(&res->reduced.propAffect[i]);
     cleanDouble(&res->reduced.lowerConf[i]);
@@ -8126,11 +8127,11 @@ void Nested_Bootstrap(
     for (int k = 0; k < percentiles.size(); k++) {
       double temp = percentiles[k] * iterations;
       if ((ceilf(temp) == temp) && (floorf(temp) == temp)) {
-        perloc = (int)temp;
-        pctTemp[k] = SR_newsqsum[l][perloc];
+        perloc = std::max(1, std::min((int)temp, iterations));
+        pctTemp[k] = SR_newsqsum[l][perloc - 1];
       } else {
-        perloc = (int)ceilf(temp);
-        pctTemp[k] = (SR_newsqsum[l][perloc] + SR_newsqsum[l][perloc + 1]) / 2.0;
+        perloc = std::max(1, std::min((int)ceilf(temp), iterations - 1));
+        pctTemp[k] = (SR_newsqsum[l][perloc - 1] + SR_newsqsum[l][perloc]) / 2.0;
       }
     }
     pyRes->boot.perc50[l] = pctTemp[0];
@@ -8721,12 +8722,12 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
     double t1_lb = -DBL_MAX;
     double t1_ub = DBL_MAX;
     if (objData->smax > 0.0) {
-      t1_lb = std::max(t1_lb, -p[0] / objData->smax);
-      t1_ub = std::min(t1_ub, (1.0 - p[0]) / objData->smax);
+      t1_lb = (std::max)(t1_lb, -p[0] / objData->smax);
+      t1_ub = (std::min)(t1_ub, (1.0 - p[0]) / objData->smax);
     }
     if (objData->smin < 0.0) {
-      t1_lb = std::max(t1_lb, (1.0 - p[0]) / objData->smin);
-      t1_ub = std::min(t1_ub, -p[0] / objData->smin);
+      t1_lb = (std::max)(t1_lb, (1.0 - p[0]) / objData->smin);
+      t1_ub = (std::min)(t1_ub, -p[0] / objData->smin);
     }
     lb[2] = (t1_lb > -DBL_MAX) ? t1_lb : 0.0;
     ub[2] = (t1_ub < DBL_MAX) ? t1_ub : 1.0;
