@@ -55,9 +55,11 @@ void added_risk_bounds_test() {
 template <class Prior>
 void prior_mean_shift_test() {
   // Lognormal bounds apply after exponentiating the shifted log mean.
-  Eigen::MatrixXd spec{{iid_normal, 0.0, 1.0, -1.0, 1.0},
-                       {iid_lognormal, 0.0, 1.0, 1.0, 2.0},
-                       {iid_mle, 0.0, 0.0, -1.0, 1.0}};
+  Eigen::MatrixXd spec{
+      {iid_normal, 0.0, 1.0, -1.0, 1.0},
+      {iid_lognormal, 0.0, 1.0, 1.0, 2.0},
+      {iid_mle, 0.0, 0.0, -1.0, 1.0}
+  };
   Prior prior(spec);
   for (int i = 0; i < spec.rows(); ++i) {
     prior.add_mean_prior(0.5, i);

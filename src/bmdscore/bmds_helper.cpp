@@ -3939,12 +3939,14 @@ void fit_Loud(const struct fitInput *loudIn, struct fitResult *loudOut, long see
 }
 
 template <class Analysis, class Result>
-static double calcBICEquiv(const Analysis *anal, const Result *res, const Eigen::MatrixXd *fit_cov) {
+static double calcBICEquiv(
+    const Analysis *anal, const Result *res, const Eigen::MatrixXd *fit_cov
+) {
   const int k = res->nparms;
   if (k <= 0 || !std::isfinite(res->max) || res->max == BMDS_MISSING) return BMDS_MISSING;
-  const bool bayesian = std::any_of(
-      anal->prior, anal->prior + anal->parms, [](double type) { return type != iid_mle; }
-  );
+  const bool bayesian = std::any_of(anal->prior, anal->prior + anal->parms, [](double type) {
+    return type != iid_mle;
+  });
   if (!bayesian) {
     // Preserve the historical frequentist statistic on the reported dose scale.
     Eigen::Map<const Eigen::MatrixXd> cov(res->cov, k, k);
