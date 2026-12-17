@@ -1659,7 +1659,14 @@ void calcTestsOfInterest(struct continuous_AOD *aod) {
 }
 
 void determineAdvDir(struct continuous_analysis *CA) {
-  int n_rows;
+  if (CA == nullptr || CA->n <= 0) {
+    if (CA != nullptr) {
+      CA->isIncreasing = false;
+    }
+    return;
+  }
+
+  int n_rows = CA->n;
 
   if (n_rows <= 0) {
     CA->isIncreasing = false;
