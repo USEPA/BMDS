@@ -687,7 +687,7 @@ optimizationResult findMAP(
       case 3:
         opt_ptr = &opt4;
         opt_ptr->set_maxeval(5000);
-	break;
+        break;
       default:
         opt_ptr = &opt5;
         opt_ptr->set_maxeval(5000);
@@ -711,14 +711,14 @@ optimizationResult findMAP(
       result = opt_ptr->optimize(x, minf);
       if (std::isfinite(minf) && minf < best_minf) {
         best_minf = minf;
-	best_x = x;
+        best_x = x;
       }
       // note even if it doesn't converge the x will be updated
       // to the best value the optimizer ever had, which will allow
       // the next optimizer to carry on.
 
       // Run through SBPLX (0) , BOBYQA (1), and L-BFGS gradient polish (2) before exiting
-      if (opt_iter >=2 && result > 0 && result < 5) {
+      if (opt_iter >= 2 && result > 0 && result < 5) {
         opt_iter = 10;  // if it made it here it will break the loop
       }
 
@@ -744,7 +744,7 @@ optimizationResult findMAP(
     DEBUG_CLOSE_LOG(file);
   }  // for opt_iter
 
-  if (std::isfinite(best_minf)){
+  if (std::isfinite(best_minf)) {
     x = best_x;
     minf = best_minf;
   }
