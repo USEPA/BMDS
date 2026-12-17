@@ -10,6 +10,8 @@ templates_path = ["_templates"]
 
 exclude_patterns = []
 
+nb_execution_show_tb = True
+nb_execution_timeout = 120
 myst_links_external_new_tab = True
 myst_heading_anchors = 6
 myst_enable_extensions = [

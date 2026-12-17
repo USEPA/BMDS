@@ -21,6 +21,18 @@ def loud_dma_dataset():
 
 
 class TestDichotomousMa:
+    def test_bayesian_marginal_likelihood_reproduces_model_weights(self, ddataset2):
+        session = pybmds.Session(ddataset2)
+        for model in (pybmds.Models.Logistic, pybmds.Models.Probit, pybmds.Models.Gamma):
+            session.add_model(model, dict(priors=PriorClass.bayesian))
+        session.add_model_averaging(weights=[0.2, 0.3, 0.5])
+        session.execute()
+        scores = np.array([model.results.fit.bic_equiv for model in session.models])
+        weights = session.ma_weights * np.exp(scores.min() - scores)
+        np.testing.assert_allclose(
+            session.model_average.results.posteriors, weights / weights.sum()
+        )
+
     def test_model_settings_accept_defaults_instances_and_dicts(self):
         defaults = BmdModelAveragingDichotomous.get_model_settings(None, None)
         assert isinstance(defaults, DichotomousModelSettings)
@@ -154,29 +166,29 @@ class TestDichotomousMa:
             (
                 "ddataset",
                 {
-                    "Hill": (0.1602, 16.152),
-                    "Gamma": (0.08636, 15.969),
-                    "Logistic": (0.1173, 17.913),
-                    "LogLogistic": (0.09902, 15.514),
-                    "LogProbit": (0.1107, 19.944),
-                    "Multistage 2": (0.004144, 14.173),
-                    "Probit": (0.2603, 17.035),
-                    "Quantal Linear": (0.09259, 12.192),
-                    "Weibull": (0.06934, 16.285),
+                    "Hill": (0.10294, 16.152),
+                    "Gamma": (0.13905, 15.969),
+                    "Logistic": (0.07533, 17.913),
+                    "LogLogistic": (0.15944, 15.514),
+                    "LogProbit": (0.17822, 19.944),
+                    "Multistage 2": (0.006673, 14.173),
+                    "Probit": (0.16723, 17.035),
+                    "Quantal Linear": (0.05947, 12.192),
+                    "Weibull": (0.11164, 16.285),
                 },
             ),
             (
                 "ddataset2",
                 {
-                    "Hill": (0.007862, 69.544),
-                    "Gamma": (0.001541, 61.146),
-                    "Logistic": (0.09533, 67.209),
-                    "LogLogistic": (0.01447, 68.983),
-                    "LogProbit": (0.04131, 70.970),
-                    "Multistage 2": (5.141e-5, 45.055),
-                    "Probit": (0.7758, 65.577),
-                    "Quantal Linear": (1.035e-14, 17.946),
-                    "Weibull": (0.06364, 64.191),
+                    "Hill": (0.006650, 69.544),
+                    "Gamma": (0.003268, 61.146),
+                    "Logistic": (0.08063, 67.209),
+                    "LogLogistic": (0.03068, 68.983),
+                    "LogProbit": (0.08759, 70.970),
+                    "Multistage 2": (0.0001090, 45.055),
+                    "Probit": (0.65615, 65.577),
+                    "Quantal Linear": (8.752e-15, 17.946),
+                    "Weibull": (0.13492, 64.191),
                 },
             ),
         ],

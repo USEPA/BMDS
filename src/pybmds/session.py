@@ -389,23 +389,32 @@ class Session:
         instance.session = self
         self.models.append(instance)
 
-    def set_ma_weights(self, weights: npt.ArrayLike | None = None):
-        """Set relative model prior weights in session model order.
+    @staticmethod
+    def _validate_ma_weights(weights: npt.NDArray) -> None:
+        if not np.isfinite(weights).all() or (weights < 0).any() or (weights > 1).any():
+            raise ValueError("Model weights must be finite and between 0 and 1 inclusive.")
+        total = weights.sum()
+        if total == 0:
+            raise ValueError("Model averaging requires at least one positive weight.")
+        if abs(total - 1.0) > 1e-8:
+            raise ValueError("Model weights must sum to 1.")
 
+    def set_ma_weights(self, weights: npt.ArrayLike | None = None):
+        """Set model prior probabilities in session model order.
+
+        Supplied weights must be in [0, 1] and sum to 1 before model filtering.
         The default is an equal prior of 1 / number of models. All LOUD weighting
         options use these priors. A zero prior excludes a model from the mixture.
         """
         if weights is None:
-            weights = np.ones(len(self.models), dtype=float)
+            if not self.models:
+                raise ValueError("Model averaging requires at least one model.")
+            weights = np.full(len(self.models), 1.0 / len(self.models))
         weights = np.asarray(weights, dtype=float)
         if weights.shape != (len(self.models),):
             raise ValueError(f"# model weights ({weights}) != num models {len(self.models)}")
-        if not np.isfinite(weights).all() or (weights < 0).any() or not (weights > 0).any():
-            raise ValueError(
-                "Model weights must be finite and nonnegative with at least one positive weight."
-            )
-        scaled = weights / weights.max()
-        self.ma_weights = scaled / scaled.sum()
+        self._validate_ma_weights(weights)
+        self.ma_weights = weights.copy()
 
     def add_model_averaging(
         self,

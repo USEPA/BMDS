@@ -322,10 +322,11 @@ std::vector<double> normalEXPONENTIAL_BMD_NC::bmd_start_point_clean(
 
   Eigen::MatrixXd d(1, 1);
   d << BMD;
+  // Evaluate with unit background to solve a * g(BMD) = BMRF for the removed parameter a.
+  theta_2(0, 0) = 1.0;
   Eigen::MatrixXd mu = mean(theta_2, d);
 
-  double temp = x[0] * BMRF / (mu(0, 0));
-  x[0] = temp;
+  x[0] = BMRF / mu(0, 0);
   return x;
 }
 
@@ -715,35 +716,36 @@ double normalEXPONENTIAL_BMD_NC::bmd_reldev(Eigen::MatrixXd theta, double BMRF, 
 }
 
 double normalEXPONENTIAL_BMD_NC::bmd_point(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {
-  double min, mid, max, mu_zero;
-  min = 0.0;
-  max = X.maxCoeff();
-  mid = (min + max) * 0.5;
+  double min = 0.0;
+  double max = X.maxCoeff();
+  double mid = (min + max) * 0.5;
   Eigen::MatrixXd d(3, 1);
   d << min, mid, max;
   Eigen::MatrixXd t_mean = mean(theta, d);
-  mu_zero = t_mean(0, 0);
+
+  if (t_mean(0, 0) == BMRF) {
+    return 0.0;
+  }
+  if (isIncreasing ? t_mean(0, 0) > BMRF : t_mean(0, 0) < BMRF) {
+    return INFINITY;
+  }
 
   int niter = 0;
-
-  while (isIncreasing ? t_mean(2, 0) - BMRF < 0 : t_mean(2, 0) - BMRF > 0 && niter < 10) {
+  while ((isIncreasing ? t_mean(2, 0) < BMRF : t_mean(2, 0) > BMRF) && niter < 10) {
     niter++;
     max *= 2.0;
-    //	cout << t_mean(2,0) << endl;
-    d << min, mid, max;
     mid = (min + max) * 0.5;
+    d << min, mid, max;
     t_mean = mean(theta, d);
   }
 
-  if (niter == 10 || isIncreasing ? t_mean(0, 0) > BMRF
-                                  : t_mean(0, 0) < BMRF) {  // depends on if we are
-                                                            // increasing or decreasing
-    return INFINITY;  // we have gone above a reasonable value for the
-                      // search for the BMD return INFINITY.
+  if (isIncreasing ? t_mean(2, 0) < BMRF : t_mean(2, 0) > BMRF) {
+    return INFINITY;
   }
 
   double test = t_mean(1, 0) - BMRF;
-  while (fabs(test) > 1e-7) {  // zero in on the BMD
+  niter = 0;
+  while (fabs(test) > 1e-7 && niter < 200) {
     if (isIncreasing ? test > 0 : test < 0) {
       max = mid;
     } else {
@@ -753,8 +755,9 @@ double normalEXPONENTIAL_BMD_NC::bmd_point(Eigen::MatrixXd theta, double BMRF, b
     d << min, mid, max;
     t_mean = mean(theta, d);
     test = t_mean(1, 0) - BMRF;
+    niter++;
   }
-  return mid;
+  return fabs(test) <= 1e-7 ? mid : INFINITY;
 }
 
 double normalEXPONENTIAL_BMD_NC::bmd_extra(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {

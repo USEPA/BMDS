@@ -94,13 +94,13 @@ class IDPriorMCMC {
       switch (prior_iidtype(prior_spec(parm, 0))) {
         case prior_iidtype::iid_normal:
           if (prior_spec(parm, 1) + scale > prior_spec(parm, 3) &&
-              prior_spec(parm, 1) + scale < prior_spec(parm, 3)) {
+              prior_spec(parm, 1) + scale < prior_spec(parm, 4)) {
             prior_spec(parm, 1) += scale;
           }
           break;
         case prior_iidtype::iid_lognormal:
           if (exp(prior_spec(parm, 1) + scale) > prior_spec(parm, 3) &&
-              exp(prior_spec(parm, 1) + scale) < prior_spec(parm, 3)) {
+              exp(prior_spec(parm, 1) + scale) < prior_spec(parm, 4)) {
             prior_spec(parm, 1) += scale;
           }
           break;

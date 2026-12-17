@@ -7,7 +7,7 @@ import pybmds
 from pybmds.constants import BMDS_BLANK_VALUE, DistType, Models, PriorClass
 from pybmds.exceptions import ConfigurationException
 from pybmds.models import continuous
-from pybmds.types.continuous import ContinuousModelSettings
+from pybmds.types.continuous import ContinuousModelSettings, ContinuousRiskType
 
 
 class TestPriorOverrides:
@@ -356,6 +356,165 @@ def test_increasing_lognormal(cdataset2):
     for model in (Models.Hill, Models.Power, Models.Polynomial):
         with pytest.raises(ConfigurationException):
             session.add_model(model, settings)
+
+
+@pytest.mark.parametrize(
+    "model_class,disttype",
+    [
+        (continuous.Polynomial, DistType.normal),
+        (continuous.ExponentialM3, DistType.normal),
+        (continuous.ExponentialM5, DistType.normal),
+        (continuous.ExponentialM3, DistType.log_normal),
+        (continuous.ExponentialM5, DistType.log_normal),
+    ],
+)
+@pytest.mark.parametrize("increasing,target", [(True, 14.0), (False, 1.5)])
+def test_point_estimate(cdataset, cdataset3, model_class, disttype, increasing, target):
+    model = model_class(
+        cdataset3 if increasing else cdataset,
+        dict(disttype=disttype, bmr_type=ContinuousRiskType.PointEstimate, bmr=target),
+    )
+    result = model.execute()
+    assert result.has_completed
+    assert 0 < result.bmdl < result.bmd < result.bmdu < np.inf
+    response = model.dr_curve(np.array([result.bmd]), result.parameters.values)
+    assert response[0] == pytest.approx(target, rel=1e-5)
+
+
+def test_lognormal_gof_uses_log_variance():
+    doses = np.array([0.0, 0.07, 0.15, 0.25, 0.38, 0.54, 0.72, 0.85, 1.0])
+    means = 9.19 * (3 - 2 * np.exp(-((2.4 * doses) ** 1.4)))
+    dataset = pybmds.ContinuousDataset(
+        doses=doses, ns=[400] * len(doses), means=means, stdevs=means * np.sqrt(np.expm1(3.87))
+    )
+    disttype = DistType.log_normal
+    model = continuous.ExponentialM5(
+        dataset, dict(disttype=disttype, bmr_type=ContinuousRiskType.RelativeDeviation, bmr=0.1)
+    )
+    result = model.execute()
+    assert result.has_completed
+    gof = result.gof
+    log_variance = np.exp(result.parameters.values[-1])
+    assert log_variance == pytest.approx(3.87, rel=0.01)
+
+    median = model.dr_curve(doses, result.parameters.values)
+    fitted_mean = median * np.exp(log_variance / 2)
+    fitted_sd = fitted_mean * np.sqrt(np.expm1(log_variance))
+    assert gof.est_mean == pytest.approx(fitted_mean)
+    assert gof.est_mean[0] == pytest.approx(9.19, rel=0.01)
+    assert gof.est_sd == pytest.approx(fitted_sd)
+    observed_log_mean = np.log(means) - np.log1p((np.asarray(dataset.stdevs) / means) ** 2) / 2
+    expected_residual = (observed_log_mean - np.log(median)) / np.sqrt(log_variance / gof.size)
+    assert gof.residual == pytest.approx(expected_residual)
+
+    mean_headers, mean_rows = gof.get_tbl_data_means(disttype)
+    sd_headers, sd_rows = gof.get_tbl_data_sds(disttype)
+    assert mean_headers == (
+        "Dose|N|Sample Mean|Approximate Sample Median|Model Fitted Median|Scaled Residual"
+    )
+    assert sd_headers == "Dose|N|Sample SD|Approximate Sample GSD|Model Fitted GSD|Scaled Residual"
+    mean_columns = dict(zip(mean_headers.split("|"), np.asarray(mean_rows).T, strict=True))
+    sd_columns = dict(zip(sd_headers.split("|"), np.asarray(sd_rows).T, strict=True))
+    assert mean_columns["Sample Mean"] == pytest.approx(gof.obs_mean)
+    assert sd_columns["Sample SD"] == pytest.approx(gof.obs_sd)
+    assert mean_columns["Model Fitted Median"] == pytest.approx(median)
+    assert mean_columns["Scaled Residual"] == pytest.approx(expected_residual)
+    assert sd_columns["Model Fitted GSD"] == pytest.approx(
+        np.full(len(doses), np.exp(np.sqrt(log_variance)))
+    )
+
+
+@pytest.fixture
+def expm5_dataset():
+    doses = np.array([0.0, 0.07, 0.15, 0.25, 0.38, 0.54, 0.72, 0.85, 1.0])
+    means = 2 * (3 - 2 * np.exp(-((2.4 * doses) ** 1.4)))
+    return pybmds.ContinuousDataset(
+        doses=doses, ns=[400] * len(doses), means=means, stdevs=[0.16] * len(doses)
+    )
+
+
+@pytest.mark.parametrize(
+    "model_class, parameter",
+    [(continuous.Hill, "alpha"), (continuous.ExponentialM5, "c")],
+)
+@pytest.mark.parametrize("priors", [PriorClass.frequentist_restricted, PriorClass.bayesian])
+def test_exponentiated_parameter_intervals(expm5_dataset, model_class, parameter, priors):
+    model = model_class(expm5_dataset, dict(disttype=DistType.normal, priors=priors))
+    params = model.execute().parameters
+    i = params.names.index(parameter)
+    assert not params.bounded[i]
+    estimate = params.values[i]
+    # The covariance is on the log scale, while the estimate is already exponentiated.
+    expected_se = estimate * np.sqrt(params.cov[i, i])
+    assert params.se[i] == pytest.approx(expected_se)
+    assert params.lower_ci[i] == pytest.approx(estimate - 1.959964 * expected_se)
+    assert params.upper_ci[i] == pytest.approx(estimate + 1.959964 * expected_se)
+
+
+@pytest.mark.parametrize("disttype", [DistType.normal, DistType.log_normal])
+def test_exp3_objective_excludes_unused_c_prior(expm5_dataset, disttype):
+    def fit(stdev):
+        model = continuous.ExponentialM3(
+            expm5_dataset, dict(disttype=disttype, priors=PriorClass.bayesian)
+        )
+        model.settings.priors = model.settings.priors.model_copy(deep=True)
+        model.settings.priors.update("c", stdev=stdev)
+        result = model.execute()
+        assert result.has_completed
+        return model.structs.result.max
+
+    # Doubling the unused prior's SD would add log(2) to the uncorrected objective.
+    assert fit(2.0) == pytest.approx(fit(1.0), abs=1e-5)
+
+
+def test_bayesian_expm5_marginal_likelihood_is_dose_scale_invariant(expm5_dataset):
+    settings = dict(disttype=DistType.normal, priors=PriorClass.bayesian)
+    model = continuous.ExponentialM5(expm5_dataset, settings)
+    result = model.execute()
+    # The fixture's maximum dose is one, so the reported covariance is on the fit scale.
+    cov = result.parameters.cov
+    expected = model.structs.result.max - np.linalg.slogdet(2 * np.pi * cov)[1] / 2
+    assert result.fit.bic_equiv == pytest.approx(expected, abs=1e-6)
+
+    scaled = pybmds.ContinuousDataset(
+        doses=np.asarray(expm5_dataset.doses) * 200,
+        ns=expm5_dataset.ns,
+        means=expm5_dataset.means,
+        stdevs=expm5_dataset.stdevs,
+    )
+    scaled_result = continuous.ExponentialM5(scaled, settings).execute()
+    assert scaled_result.fit.bic_equiv == pytest.approx(expected, abs=1e-5)
+
+
+def test_bayesian_normal_expm5_gof_degrees_of_freedom(expm5_dataset):
+    model = continuous.ExponentialM5(
+        expm5_dataset, dict(disttype=DistType.normal, priors=PriorClass.bayesian)
+    )
+    result = model.execute()
+    assert result.has_completed
+    assert model.structs.result.model_df == pytest.approx(5.0, abs=0.01)
+    assert model.structs.result.total_df == pytest.approx(len(expm5_dataset.doses) - 5.0, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "model_class, expected",
+    [
+        (continuous.ExponentialM3, (82.74, 89.15, 96.60)),
+        (continuous.ExponentialM5, (58.48, 70.20, 82.75)),
+    ],
+)
+def test_decreasing_lognormal_stddev_profile(cdataset, model_class, expected):
+    settings = dict(
+        disttype=DistType.log_normal,
+        bmr_type=ContinuousRiskType.StandardDeviation,
+        bmr=1.0,
+        is_increasing=False,
+    )
+    result = model_class(cdataset, settings).execute()
+    # The profile bounds are interpolated from a grid with 2.5% dose steps.
+    assert result.bmdl == pytest.approx(expected[0], rel=0.002)
+    assert result.bmd == pytest.approx(expected[1], abs=0.005)
+    assert result.bmdu == pytest.approx(expected[2], rel=0.002)
 
 
 def test_decreasing_lognormal():

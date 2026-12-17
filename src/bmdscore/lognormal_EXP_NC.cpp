@@ -239,9 +239,7 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev(
     unsigned n, const double *b, double *grad, void *data
 ) {
   // worry about the standard deviation here
-  start_data *sdata = (start_data *)data;
-
-  if (!sdata->isIncreasing) sdata->BMRF *= -1;
+  const auto *sdata = static_cast<const start_dataLN *>(data);
 
   Eigen::MatrixXd theta = sdata->theta;
   Eigen::MatrixXd theta_2 = theta;
@@ -250,13 +248,14 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev(
 
   Eigen::MatrixXd d(2, 1);
   d << 0.0, sdata->BMD;
-  Eigen::MatrixXd mu = mean(theta_2, d);
-  mu = exp(mu.array());
-  double temp = mu(1, 0) / mu(0, 0);
-  temp = 2.0 * log(log(temp) / sdata->BMRF);
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = sdata->isIncreasing ? sdata->BMRF : -sdata->BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  if (!(sigma > 0.0)) return INFINITY;
+  const double log_variance = 2.0 * log(sigma);
 
   // squared Euclidean distance for the remaining parameters
-  double returnV = pow(temp - theta(n - 1, 0), 2.0);
+  double returnV = pow(log_variance - theta(n - 1, 0), 2.0);
   for (int i = 0; i < n - 1; i++) returnV += pow(b[i] - theta(i, 0), 2.0);
 
   return returnV;
@@ -265,26 +264,20 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev(
 std::vector<double> lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev_clean(
     std::vector<double> x, double BMRF, double BMD, bool isIncreasing
 ) {
-  if (!isIncreasing) BMRF *= -1;
-
   Eigen::MatrixXd theta_2(x.size(), 1);
 
   for (int i = 0; i < x.size(); i++) theta_2(i, 0) = x[i];
 
   Eigen::MatrixXd d(2, 1);
   d << 0.0, BMD;
-  Eigen::MatrixXd mu = mean(theta_2, d);
-  mu = exp(mu.array());
-
-  double temp = mu(1, 0) / mu(0, 0);
-  //  temp = 2.0 * log(log(temp) / BMRF);
-  double ratio = log(temp) / BMRF;
-  if (!std::isfinite(ratio) || ratio <= 1e-12) {
-    ratio = 1e-12;
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = isIncreasing ? BMRF : -BMRF;
+  double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  if (!std::isfinite(sigma) || sigma <= 1e-12) {
+    sigma = 1e-12;
   }
-  temp = 2.0 * log(ratio);
 
-  x[x.size() - 1] = temp;
+  x[x.size() - 1] = 2.0 * log(sigma);
   return x;
 }
 
@@ -329,11 +322,12 @@ std::vector<double> lognormalEXPONENTIAL_BMD_NC::bmd_start_point_clean(
 
   Eigen::MatrixXd d(1, 1);
   d << BMD;
+  // Evaluate with unit background to solve a * g(BMD) = BMRF for the removed parameter a.
+  theta_2(0, 0) = 1.0;
   Eigen::MatrixXd mu = mean(theta_2, d);
   mu = exp(mu.array());
 
-  double temp = x[0] * BMRF / (mu(0, 0));
-  x[0] = temp;
+  x[0] = BMRF / mu(0, 0);
   return x;
 }
 
@@ -677,38 +671,39 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_reldev(
 double lognormalEXPONENTIAL_BMD_NC::bmd_point(
     Eigen::MatrixXd theta, double BMRF, bool isIncreasing
 ) {
-  double min, mid, max, mu_zero;
-  min = 0.0;
-  max = X.maxCoeff();
-  mid = (min + max) * 0.5;
+  double min = 0.0;
+  double max = X.maxCoeff();
+  double mid = (min + max) * 0.5;
   Eigen::MatrixXd d(3, 1);
   d << min, mid, max;
   Eigen::MatrixXd t_mean = mean(theta, d);
   t_mean = exp(t_mean.array());
-  mu_zero = t_mean(0, 0);
+
+  if (t_mean(0, 0) == BMRF) {
+    return 0.0;
+  }
+  if (isIncreasing ? t_mean(0, 0) > BMRF : t_mean(0, 0) < BMRF) {
+    return INFINITY;
+  }
 
   int niter = 0;
-
-  while ((isIncreasing ? t_mean(2, 0) - BMRF < 0 : t_mean(2, 0) - BMRF > 0) && niter < 10) {
+  while ((isIncreasing ? t_mean(2, 0) < BMRF : t_mean(2, 0) > BMRF) && niter < 10) {
     niter++;
     max *= 2.0;
-
-    d << min, mid, max;
     mid = (min + max) * 0.5;
+    d << min, mid, max;
     t_mean = mean(theta, d);
     t_mean = exp(t_mean.array());
   }
 
-  if (niter == 10) {  // depends on if we are
-                      // increasing or decreasing
-    return INFINITY;  // we have gone above a reasonable value for the
-                      // search for the BMD return INFINITY.
+  if (isIncreasing ? t_mean(2, 0) < BMRF : t_mean(2, 0) > BMRF) {
+    return INFINITY;
   }
 
   double test = t_mean(1, 0) - BMRF;
   niter = 0;
-  while (fabs(test) > 1e-7 && niter < 200) {  // zero in on the BMD
-    if (test > 0) {
+  while (fabs(test) > 1e-7 && niter < 200) {
+    if (isIncreasing ? test > 0 : test < 0) {
       max = mid;
     } else {
       min = mid;
@@ -716,14 +711,11 @@ double lognormalEXPONENTIAL_BMD_NC::bmd_point(
     mid = (min + max) * 0.5;
     d << min, mid, max;
     t_mean = mean(theta, d);
-    test = fabs(t_mean(1, 0) - mu_zero) - BMRF;
+    t_mean = exp(t_mean.array());
+    test = t_mean(1, 0) - BMRF;
     niter++;
   }
-  if (niter >= 200) {
-    return INFINITY;
-  } else {
-    return mid;
-  }
+  return fabs(test) <= 1e-7 ? mid : INFINITY;
 }
 
 double lognormalEXPONENTIAL_BMD_NC::bmd_extra(

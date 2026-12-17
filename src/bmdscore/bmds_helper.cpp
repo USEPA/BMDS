@@ -1118,10 +1118,13 @@ void BMDS_ENTRY_API __stdcall runBMDSDichoAnalysis(
   bmdsRes->bounded.resize(anal->parms);
   fill(bmdsRes->bounded.begin(), bmdsRes->bounded.end(), false);
 
-  estimate_sm_laplace_dicho(anal, res, true);
+  Eigen::MatrixXd fit_cov;
+  estimate_sm_laplace(anal, res, true, &fit_cov);
 
   bool isLoud = false;
-  additional_dicho_calcs(anal, res, gof, bmdsRes, bmdsAOD, countAllParmsOnBoundary, &isLoud);
+  additional_dicho_calcs(
+      anal, res, gof, bmdsRes, bmdsAOD, countAllParmsOnBoundary, &isLoud, &fit_cov
+  );
 
   // compare Matt's BMD to BMD from CDF
   if (abs(bmdsRes->BMD - res->bmd) > BMDS_EPS) {
@@ -1230,7 +1233,6 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
   std::vector<double> temp_adj(res->nparms);
   double *adj = temp_adj.data();  // adjustments for transformed parameters
   int diagInd = 0;                // 1d index of 2d diagonal location
-  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1243,27 +1245,18 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
   // now check if parameters were transformed and modify adj values accordingly
   // if transformed, then multiply adj * derivative of transform (at parm value)
   switch (res->model) {
-    // transform parameters which were computed using a logistic dist.
-    // void rescale_dichoParms(int model, struct dichotomous_model_result *res){
     case dich_model::d_multistage:
     case dich_model::d_weibull:
     case dich_model::d_gamma:
     case dich_model::d_loglogistic:
     case dich_model::d_qlinear:
     case dich_model::d_logprobit:
-      // background parameter
-      tmp = exp(-1 * res->parms[0]);
-      tmp = tmp / ((1.0 + tmp) * (1.0 + tmp));
-      adj[0] = tmp * tmp;
+      // The reported parameter is a probability and its covariance is on the logit scale.
+      adj[0] = res->parms[0] * (1.0 - res->parms[0]);
       break;
     case dich_model::d_hill:
-      // background and v parameter
-      tmp = exp(-1 * res->parms[0]);
-      tmp = tmp / ((1.0 + tmp) * (1.0 + tmp));
-      adj[0] = tmp * tmp;
-      tmp = exp(-1 * res->parms[1]);
-      tmp = tmp / ((1.0 + tmp) * (1.0 + tmp));
-      adj[1] = tmp * tmp;
+      adj[0] = res->parms[0] * (1.0 - res->parms[0]);
+      adj[1] = res->parms[1] * (1.0 - res->parms[1]);
       break;
     default:
       break;
@@ -1360,10 +1353,11 @@ void BMDS_ENTRY_API __stdcall runBMDSContAnalysis(
     }
   }
 
-  estimate_sm_laplace_cont(anal, res);
+  Eigen::MatrixXd fit_cov;
+  estimate_sm_laplace(anal, res, false, &fit_cov);
 
   bool isLoud = false;
-  additional_cont_calcs(anal, res, gof, bmdsRes, aod, countAllParmsOnBoundary, &isLoud);
+  additional_cont_calcs(anal, res, gof, bmdsRes, aod, countAllParmsOnBoundary, &isLoud, &fit_cov);
 
   rescale_contParms(anal->model, anal->parms, res->parms);
   // rescale_contParms(anal, res->parms);
@@ -1436,7 +1430,6 @@ void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *
   std::vector<double> temp_adj(res->nparms);
   double *adj = temp_adj.data();  // adjustments for transformed parameters
   int diagInd = 0;                // 1d index of 2d diagonal location
-  double tmp = 0;                 // used for tmp calculations
 
   for (int i = 0; i < res->nparms; i++) {
     diagInd = i * (1 + res->nparms);  // gives index of diagonal for 1d flattened array
@@ -1446,22 +1439,17 @@ void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *
     }
   }
 
-  // now check if parameters were transformed and modify adj values accordingly
-  // if transformed, then multiply adj * derivative of transform (at parm value)
+  // rescale_contParms already exponentiated these estimates. The derivative of exp
+  // is the reported value, so multiply the log-scale standard error by it once.
   switch (res->model) {
     case cont_model::hill:
     case cont_model::power:
     case cont_model::funl:
     case cont_model::polynomial:
-      // rescale alpha  //at this point alpha has already been rescaled, so no need to use exp(parm)
-      // since actual parm is ln(alpha), then gprime(theta) = exp(theta) = exp(ln(alpha)) = alpha
-      tmp = res->parms[res->nparms - 1];
-      adj[res->nparms - 1] = adj[res->nparms - 1] * tmp * tmp;
+      adj[res->nparms - 1] = res->parms[res->nparms - 1];  // alpha
       break;
     case cont_model::exp_5:
-      // rescale c
-      // tmp = exp(res->parms[2]);
-      // adj[2] = adj[2]*tmp*tmp;
+      adj[2] = res->parms[2];  // c
       break;
     default:
       break;
@@ -1723,7 +1711,8 @@ void determineAdvDir(struct continuous_analysis *CA) {
 }
 
 void bmdsConvertSStat(
-    struct continuous_analysis *CA, struct continuous_analysis *CAss, bool clean
+    struct continuous_analysis *CA, struct continuous_analysis *CAss, bool clean,
+    Eigen::MatrixXd *logStats
 ) {
   // standardize the data
   int n_rows = CA->n;
@@ -1739,8 +1728,19 @@ void bmdsConvertSStat(
       Xin(i, 0) = CA->doses[i];
     }
     bool canConvert = convertSStat(Yin, Xin, &SSTAT, &SSTAT_LN, &X);
+    if (!canConvert && logStats != nullptr) {
+      // The GOF residual only needs the log mean, which exists for singleton groups.
+      SSTAT = createSuffStat(Yin, Xin, false);
+      SSTAT_LN = createSuffStat(Yin, Xin, true);
+      const auto uniqueDoses = unique_list(Xin);
+      X = Eigen::Map<const Eigen::VectorXd>(uniqueDoses.data(), uniqueDoses.size());
+      canConvert = true;
+    }
     bool isLognormal = CAss->disttype == distribution::log_normal;
     if (canConvert) {
+      if (logStats != nullptr) {
+        *logStats = SSTAT_LN;
+      }
       if (clean) {
         if (isLognormal) {
           Y = cleanSuffStat(SSTAT_LN, X, true, false);
@@ -2735,12 +2735,31 @@ void BMDS_ENTRY_API __stdcall pythonBMDSDicho(
   convertToPythonDichoRes(&res, pyRes);
 }
 
+static void validateModelPriors(const std::vector<double> &priors) {
+  // LOUD permits omitted priors for equal weighting.
+  if (priors.empty()) return;
+  double total = 0.0;
+  for (double prior : priors) {
+    if (!std::isfinite(prior) || prior < 0.0 || prior > 1.0) {
+      throw std::invalid_argument("Model weights must be finite and between 0 and 1 inclusive.");
+    }
+    total += prior;
+  }
+  if (total == 0.0) {
+    throw std::invalid_argument("Model averaging requires at least one positive weight.");
+  }
+  if (std::abs(total - 1.0) > 1e-8) {
+    throw std::invalid_argument("Model weights must sum to 1.");
+  }
+}
+
 void BMDS_ENTRY_API __stdcall pythonBMDSDichoMA(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
   if (pyMA == nullptr || pyRes == nullptr) {
     throw std::invalid_argument("Null pointer passed to pythonBMDSDichoMA");
   }
+  validateModelPriors(pyMA->modelPriors);
 
   // Validate counts before allocating any buffers
   if (pyMA->nmodels < 0 || pyRes->nmodels < 0 || pyRes->dist_numE < 0) {
@@ -3920,10 +3939,37 @@ void fit_Loud(const struct fitInput *loudIn, struct fitResult *loudOut, long see
   }
 }
 
+template <class Analysis, class Result>
+static double calcBICEquiv(
+    const Analysis *anal, const Result *res, const Eigen::MatrixXd *fit_cov
+) {
+  const int k = res->nparms;
+  if (k <= 0 || !std::isfinite(res->max) || res->max == BMDS_MISSING) return BMDS_MISSING;
+  const bool bayesian = std::any_of(anal->prior, anal->prior + anal->parms, [](double type) {
+    return type != iid_mle;
+  });
+  if (!bayesian) {
+    // Preserve the historical frequentist statistic on the reported dose scale.
+    Eigen::Map<const Eigen::MatrixXd> cov(res->cov, k, k);
+    const double det = cov.determinant();
+    if (!std::isfinite(det) || det <= 0.0) return BMDS_MISSING;
+    return -(0.5 * k * log(2.0 * M_PI) + res->max + 0.5 * log(det));
+  }
+
+  // Laplace approximation to -log p(data). The negative log posterior and
+  // covariance must use the same parameterization, before dose rescaling.
+  if (!fit_cov || fit_cov->rows() != k || fit_cov->cols() != k || !fit_cov->allFinite())
+    return BMDS_MISSING;
+  Eigen::LLT<Eigen::MatrixXd> chol(*fit_cov);
+  if (chol.info() != Eigen::Success) return BMDS_MISSING;
+  const double half_log_det = chol.matrixLLT().diagonal().array().log().sum();
+  return res->max - 0.5 * k * log(2.0 * M_PI) - half_log_det;
+}
+
 void additional_cont_calcs(
     struct continuous_analysis *anal, struct continuous_model_result *res,
     struct continuous_GOF *gof, struct BMDS_results *bmdsRes, struct continuous_AOD *aod,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov
 ) {
   // if not suff_stat, then convert
   struct continuous_analysis GOFanal;
@@ -3932,6 +3978,8 @@ void additional_cont_calcs(
   std::vector<double> means;
   std::vector<double> n_group;
   std::vector<double> sd;
+  Eigen::MatrixXd observedLogStats;
+  const bool lognormal = anal->disttype == distribution::log_normal;
 
   if (anal->suff_stat) {
     GOFanal = *anal;
@@ -3961,7 +4009,7 @@ void additional_cont_calcs(
     GOFanal.prior_cols = BMDS_MISSING;
     GOFanal.disttype = distribution::normal;  // needed for all distrubutions to avoid error in ln
                                               // conversion to suff_stats
-    bmdsConvertSStat(anal, &GOFanal, true);
+    bmdsConvertSStat(anal, &GOFanal, true, lognormal ? &observedLogStats : nullptr);
     GOFanal.suff_stat = true;
   }
 
@@ -3994,35 +4042,50 @@ void additional_cont_calcs(
   }
 
   for (int i = 0; i < GOFanal.n; i++) {
+    double estimatedMean = GOFres.expected[i];
+    double estimatedSD = GOFres.sd[i];
+    const double observedMean = GOFanal.Y[i];
+    const double observedSD = GOFanal.sd[i];
+    const double rootN = sqrt(GOFanal.n_group[i]);
+    double residual;
+    if (lognormal) {
+      const double fittedLogMean = GOFres.expected[i];
+      const double fittedLogSD = GOFres.sd[i];
+      double observedLogMean;
+      double observedLogSD;
+      if (anal->suff_stat) {
+        const double cv = observedSD / observedMean;
+        const double observedLogVariance = log1p(cv * cv);
+        observedLogMean = log(observedMean) - observedLogVariance / 2.0;
+        observedLogSD = sqrt(observedLogVariance);
+      } else {
+        observedLogMean = observedLogStats(i, 0);
+        observedLogSD = observedLogStats(i, 2);
+      }
+
+      // The BMDS user guide defines the lognormal scaled residual on the log scale.
+      residual = rootN * (observedLogMean - fittedLogMean) / fittedLogSD;
+      gof->calcMean.push_back(exp(observedLogMean));
+      gof->calcSD.push_back(exp(observedLogSD));
+
+      const double logVariance = fittedLogSD * fittedLogSD;
+      estimatedMean = exp(fittedLogMean + logVariance / 2.0);
+      estimatedSD = estimatedMean * sqrt(expm1(logVariance));
+    } else {
+      residual = rootN * (observedMean - estimatedMean) / estimatedSD;
+      gof->calcMean.push_back(observedMean);
+      gof->calcSD.push_back(observedSD);
+    }
+
     gof->dose.push_back(GOFanal.doses[i]);
     gof->size.push_back(GOFanal.n_group[i]);
-    gof->estMean.push_back(GOFres.expected[i]);
-    gof->obsMean.push_back(GOFanal.Y[i]);
-    gof->estSD.push_back(GOFres.sd[i]);
-    gof->obsSD.push_back(GOFanal.sd[i]);
-    gof->res.push_back(sqrt(gof->size[i]) * (gof->obsMean[i] - gof->estMean[i]) / gof->estSD[i]);
+    gof->estMean.push_back(estimatedMean);
+    gof->obsMean.push_back(observedMean);
+    gof->estSD.push_back(estimatedSD);
+    gof->obsSD.push_back(observedSD);
+    gof->res.push_back(residual);
   }
   gof->n = GOFanal.n;
-  if (GOFanal.disttype == distribution::log_normal) {
-    for (int i = 0; i < GOFanal.n; i++) {
-      gof->calcMean.push_back(
-          exp(log(GOFanal.Y[i]) - log(1 + pow(GOFanal.sd[i] / GOFanal.Y[i], 2.0)) / 2)
-      );
-      gof->calcSD.push_back(exp(sqrt(log(1.0 + pow(GOFanal.sd[i] / GOFanal.Y[i], 2.0)))));
-    }
-    for (int i = 0; i < GOFanal.n; i++) {
-      double log_mean = gof->estMean[i];
-      double alpha = pow(gof->estSD[i], 2);
-      gof->estMean[i] = exp(log_mean + alpha / 2.0);
-      gof->estSD[i] = sqrt((exp(alpha) - 1.0) * exp(2.0 * log_mean + alpha));
-      gof->res[i] = (sqrt(gof->size[i]) * (gof->obsMean[i] - gof->estMean[i]) / gof->estSD[i]);
-    }
-  } else {
-    for (int i = 0; i < GOFanal.n; i++) {
-      gof->calcMean.push_back(GOFanal.Y[i]);
-      gof->calcSD.push_back(GOFanal.sd[i]);
-    }
-  }
 
   double ebUpper, ebLower;
   for (int i = 0; i < GOFanal.n; i++) {
@@ -4041,18 +4104,7 @@ void additional_cont_calcs(
     bmdsRes->BMDL = BMDS_MISSING;
     bmdsRes->BMDU = BMDS_MISSING;
   } else {
-    // calculate bayesian BIC_equiv
-    Eigen::MatrixXd cov(res->nparms, res->nparms);
-    int row = 0;
-    int col = 0;
-    for (int i = 0; i < res->nparms * res->nparms; i++) {
-      col = i / res->nparms;
-      row = i - col * res->nparms;
-      cov(row, col) = res->cov[i];
-    }
-    bmdsRes->BIC_equiv =
-        res->nparms / 2.0 * log(2.0 * M_PI) + res->max + 0.5 * log(max(0.0, cov.determinant()));
-    bmdsRes->BIC_equiv = -1 * bmdsRes->BIC_equiv;
+    bmdsRes->BIC_equiv = calcBICEquiv(anal, res, fit_cov);
     collect_cont_bmd_values(&GOFanal, res, bmdsRes, *countAllParmsOnBoundary);
 
     calcContAIC(anal, res, bmdsRes, *countAllParmsOnBoundary);
@@ -4166,7 +4218,7 @@ void continuous_expectation_LOUD(
 void additional_dicho_calcs(
     struct dichotomous_analysis *anal, struct dichotomous_model_result *res,
     struct dichotomous_GOF *gof, struct BMDS_results *bmdsRes, struct dicho_AOD *bmdsAOD,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov
 ) {
   struct dichotomous_PGOF_data gofData;
   gofData.n = anal->n;
@@ -4229,19 +4281,7 @@ void additional_dicho_calcs(
     bmdsRes->chisq += gofRes.residual[i] * gofRes.residual[i];
   }
 
-  // calculate bayesian BIC_equiv
-  Eigen::MatrixXd cov(res->nparms, res->nparms);
-  int row = 0;
-  int col = 0;
-  for (int i = 0; i < res->nparms * res->nparms; i++) {
-    col = i / res->nparms;
-    row = i - col * res->nparms;
-    cov(row, col) = res->cov[i];
-  }
-
-  bmdsRes->BIC_equiv =
-      res->nparms / 2.0 * log(2.0 * M_PI) + res->max + 0.5 * log(max(0.0, cov.determinant()));
-  bmdsRes->BIC_equiv = -1 * bmdsRes->BIC_equiv;
+  bmdsRes->BIC_equiv = *isLoud ? BMDS_MISSING : calcBICEquiv(anal, res, fit_cov);
 
   // calculate dichtomous analysis of deviance
   struct dichotomous_aod aod;
@@ -5753,6 +5793,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_dichotomousMA_analysis *pyMA, struct python_dichotomousMA_result *pyRes
 ) {
   validateLoudSamplingSettings(pyMA->pyDA.samples, pyMA->pyDA.burnin, pyMA->pyDA.chains);
+  validateModelPriors(pyMA->modelPriors);
   Eigen::VectorXd D1 =
       Eigen::Map<Eigen::VectorXd>(pyMA->pyDA.doses.data(), pyMA->pyDA.doses.size());
   Eigen::VectorXd N =
@@ -6042,6 +6083,7 @@ void calcLoudWeights(
   if (!modelPriors.empty() && modelPriors.size() != weights.size()) {
     throw std::invalid_argument("LOUD model priors must match the number of models.");
   }
+  validateModelPriors(modelPriors);
   std::vector<bool> usable(weights.size(), false);
   double max_weight = -DBL_MAX;
 
@@ -6049,9 +6091,6 @@ void calcLoudWeights(
     usable[i] = isValid[i] && std::isfinite(weights[i]) && weights[i] != BMDS_MISSING;
     if (!modelPriors.empty()) {
       const double prior = modelPriors[i];
-      if (!std::isfinite(prior) || prior < 0.0) {
-        throw std::invalid_argument("LOUD model priors must be finite and nonnegative.");
-      }
       usable[i] = usable[i] && prior > 0.0;
       if (usable[i]) {
         // Apply the prior before normalizing the log-scale scores.
@@ -6227,6 +6266,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
     struct python_continuousMA_analysis *pyMA, struct python_continuousMA_result *pyRes
 ) {
   validateLoudSamplingSettings(pyMA->pyCA.samples, pyMA->pyCA.burnin, pyMA->pyCA.chains);
+  validateModelPriors(pyMA->modelPriors);
   // validate models and dist types
   if (pyMA->models.size() != pyMA->loud_dist_type.size()) {
     std::cout
