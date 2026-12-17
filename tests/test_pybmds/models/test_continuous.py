@@ -411,12 +411,7 @@ def test_decreasing_lognormal_profile_bounds():
         0.1,
         1.0,
         10.0,
-        pytest.param(
-            100.0,
-            marks=pytest.mark.xfail(
-                reason="findMAP initial point estimate shifts at 100x (BMD=41.43); tracked separately"
-            ),
-        ),
+        100.0,
         1000.0,
     ],
 )
