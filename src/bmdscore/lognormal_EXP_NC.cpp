@@ -272,7 +272,11 @@ std::vector<double> lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev_clean(
   d << 0.0, BMD;
   const Eigen::MatrixXd mu = mean(theta_2, d);
   const double signed_bmr = isIncreasing ? BMRF : -BMRF;
-  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  if (!std::isfinite(sigma) || sigma <= 1e-12) {
+    sigma = 1e-12;
+  }
+
   x[x.size() - 1] = 2.0 * log(sigma);
   return x;
 }

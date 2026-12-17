@@ -237,7 +237,7 @@ def test_increasing(cdataset2):
     # test increasing means dataset
     for Model, bmd_values, aic in [
         (continuous.ExponentialM3, [53, 50, 55], 3186),
-        (continuous.ExponentialM5, [26, 25, 28], 3072),
+        (continuous.ExponentialM5, [26, 23, 32], 3072),
         (continuous.Power, [26, 24, 30], 3070),
         (continuous.Hill, [28, 25, 32], 3072),
         (continuous.Linear, [26, 24, 28], 3068),
@@ -308,7 +308,7 @@ def test_variance(cdataset2):
     actual = [result.bmd, result.bmdl, result.bmdu]
     # print(f"{actual[0]:.1f}, {actual[1]:.1f}, {actual[2]:.1f}")
     assert model.settings.disttype is DistType.log_normal
-    assert pytest.approx(actual, rel=0.05) == [10.3, 9.71, 11.1]
+    assert pytest.approx(actual, rel=0.05) == [10.3, 9.33, 13.9]
     assert result.parameters.names == ["a", "b", "c", "d", "log-alpha"]
 
 
@@ -536,3 +536,54 @@ def test_decreasing_lognormal():
     for model in (Models.Hill, Models.Power, Models.Polynomial):
         with pytest.raises(ConfigurationException):
             session.add_model(model, settings)
+
+
+def test_decreasing_lognormal_profile_bounds():
+    """Verify ExpM3 and ExpM5 profile bounds match independent likelihood profiling."""
+    ds = pybmds.ContinuousDataset(
+        doses=[0, 10, 50, 100, 250],
+        ns=[30, 30, 30, 30, 30],
+        means=[0.116, 0.113, 0.108, 0.108, 0.106],
+        stdevs=[0.006, 0.006, 0.004, 0.009, 0.008],
+    )
+    settings = dict(disttype=DistType.log_normal)
+
+    # Exponential M3: regression guard
+    res_m3 = continuous.ExponentialM3(ds, settings=settings).execute()
+    assert res_m3.bmdl == pytest.approx(160.20, rel=1e-2)
+    assert res_m3.bmd == pytest.approx(212.72, rel=1e-2)
+    assert res_m3.bmdu == pytest.approx(316.36, rel=1e-2)
+
+    # Exponential M5: BMDL ~ 10.25, BMD ~ 40.75, BMDU unbounded (BMDS_BLANK_VALUE)
+    res_m5 = continuous.ExponentialM5(ds, settings=settings).execute()
+    assert res_m5.bmd == pytest.approx(40.75, rel=1e-2)
+    assert res_m5.bmdl == pytest.approx(10.25, rel=2e-2)
+    assert res_m5.bmdu == BMDS_BLANK_VALUE
+
+
+@pytest.mark.parametrize(
+    "multiplier",
+    [
+        0.1,
+        1.0,
+        10.0,
+        100.0,
+        1000.0,
+    ],
+)
+def test_decreasing_lognormal_expm5_response_scaling(multiplier):
+    """Scaling all means and SDs by a positive constant must leave BMDL, BMD, and BMDU invariant."""
+    means = [0.116, 0.113, 0.108, 0.108, 0.106]
+    stdevs = [0.006, 0.006, 0.004, 0.009, 0.008]
+
+    ds = pybmds.ContinuousDataset(
+        doses=[0, 10, 50, 100, 250],
+        ns=[30, 30, 30, 30, 30],
+        means=[m * multiplier for m in means],
+        stdevs=[s * multiplier for s in stdevs],
+    )
+    res = continuous.ExponentialM5(ds, settings=dict(disttype=DistType.log_normal)).execute()
+
+    assert res.bmd == pytest.approx(40.75, rel=1e-2)
+    assert res.bmdl == pytest.approx(10.25, rel=2e-2)
+    assert res.bmdu == BMDS_BLANK_VALUE

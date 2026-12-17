@@ -220,6 +220,11 @@ class bmd_cdf {
     return NAN;
   }
 
+  void set_prob_bounds(double true_min_p, double true_max_p) {
+    if (std::isfinite(true_min_p)) min_prob = std::max(min_prob, true_min_p);
+    if (std::isfinite(true_max_p)) max_prob = std::min(max_prob, true_max_p);
+  }
+
   double P(double dose) {
     if (spline_bmd_cdf != NULL && acc_bmd_cdf != NULL) {
       if (dose / multiple > min_BMD && dose / multiple < max_BMD)
@@ -333,6 +338,8 @@ bmd_analysis bmd_analysis_CNC(
   Eigen::MatrixXd result;
   std::vector<double> x;
   std::vector<double> y;
+  double true_min_prob = 0.0;
+  double true_max_prob = 1.0;
 
   if (!std::isinf(BMD) && !std::isnan(BMD)) {
     int i = 0;
@@ -348,6 +355,27 @@ bmd_analysis bmd_analysis_CNC(
       if (result.rows() <= 5) step_size *= 0.5;
       i++;
     } while (result.rows() <= 5 && !(i > 4));
+
+    // Compute true raw probability bounds before convertresult_to_probs()
+    // applies its +1e-4 monotonicity ramp on flat asymptotes.
+    double max_lower_dnll = 0.0;
+    double max_upper_dnll = 0.0;
+    bool after_max = false;
+    for (int r = 0; r < result.rows(); r++) {
+      if (result(r, 2) == 666) {
+        after_max = true;
+        continue;
+      }
+      double dnll = result(r, 0);
+      if (std::isfinite(dnll) && dnll > 0.0) {
+        if (!after_max)
+          max_lower_dnll = std::max(max_lower_dnll, dnll);
+        else
+          max_upper_dnll = std::max(max_upper_dnll, dnll);
+      }
+    }
+    true_min_prob = 0.5 - gsl_cdf_chisq_P(2.0 * max_lower_dnll, 1.0) / 2.0;
+    true_max_prob = 0.5 + gsl_cdf_chisq_P(2.0 * max_upper_dnll, 1.0) / 2.0;
 
     // Prepare the results to form an X/Y tuple
     // X - BMD values
@@ -367,6 +395,7 @@ bmd_analysis bmd_analysis_CNC(
       y[i] = result(i, 1);
     }
     bmd_cdf cdf(x, y);
+    cdf.set_prob_bounds(true_min_prob, true_max_prob);
     rVal.BMD_CDF = cdf;
   }
 
