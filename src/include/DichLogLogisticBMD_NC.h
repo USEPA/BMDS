@@ -70,8 +70,6 @@ class dich_loglogisticModelNC : public binomialBMD {
 
   virtual double BMR_CONSTRAINT(Eigen::MatrixXd theta, double *grad, double BMR, double isExtra) {
     double g = LOGLOGISTIC_G(theta(0, 0));
-    double a = LOGLOGISTIC_A(theta(1, 0));
-    double b = LOGLOGISTIC_B(theta(2, 0));
 
     double rV = (isExtra) ? -1.0 : -BMR / (1 - g - BMR);
 
@@ -81,7 +79,7 @@ class dich_loglogisticModelNC : public binomialBMD {
         grad[0] = 0.0;
         grad[1] = 0.0;
       } else {
-        grad[0] = -BMR * exp(theta(0, 0)) / pow(BMR + exp(theta(0, 0)) - 1.0, 2.0);
+        grad[0] = -BMR * g * (1.0 - g) / pow(1.0 - g - BMR, 2.0);
         grad[1] = 0.0;
       }
     }
@@ -239,7 +237,7 @@ class dich_loglogisticModelNC : public binomialBMD {
 
     // grad is non null compute the gradient
     if (grad) {
-      grad[0] = -exp(theta(0, 0)) / ((1.0 + exp(theta(0, 0))) * (exp(theta(0, 0)) + 1.0));
+      grad[0] = (g * (1.0 - g)) / (1.0 - g - BMR);
       grad[1] = -1.0;  // alpha
     }
 

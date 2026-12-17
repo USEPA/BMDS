@@ -134,11 +134,11 @@ class dich_hillModelNC : public binomialBMD {
     if (grad) {
       if (isExtra) {
         grad[0] = 0.0;
-        grad[1] = -1.0 / BMR;
+        grad[1] = -n * (1.0 - n) / BMR;
         grad[2] = 0.0;
       } else {
-        grad[0] = n / BMR;
-        grad[1] = -(1.0 - g) / BMR;
+        grad[0] = g * (1.0 - g) * n / BMR;
+        grad[1] = -(1.0 - g) * n * (1.0 - n) / BMR;
         grad[2] = 0.0;
       }
     }
@@ -223,8 +223,7 @@ class dich_hillModelNC : public binomialBMD {
     //  constraint
     if (grad) {
       grad[0] = 0.0;  // gamma
-      grad[1] = -1.0 * (n / BMR) * exp(theta(1, 0)) /
-                ((exp(theta(1, 0)) + 1) * ((n / BMR - 1.0) * exp(theta(1, 0)) - 1));
+      grad[1] = -(n * (1.0 - n)) / (n - BMR);
       grad[2] = -1.0;  // alpha
     }
 
@@ -240,8 +239,8 @@ class dich_hillModelNC : public binomialBMD {
     } else {
       rV = Z - inequality + 1e-6;
       if (grad) {
-        grad[1] = grad[1] * (-1.0 / log(BMD));
-        grad[2] = grad[2] * (-1.0 / log(BMD));
+        grad[1] = grad[1] * (1.0 / log(BMD));
+        grad[2] = grad[2] * (1.0 / log(BMD));
       }
     }
 
@@ -261,10 +260,9 @@ class dich_hillModelNC : public binomialBMD {
 
     // grad is non null compute the gradient
     if (grad) {
-      grad[0] = -(n / (n * g - n + BMR)) *
-                (exp(theta(1, 0)) / ((exp(theta(1, 0) + 1) * (exp(theta(1, 0) + 1)))));  // gamma
-      grad[1] = (g - 1) / ((g - 1) * n + BMR) *
-                (exp(theta(1, 0)) / ((exp(theta(1, 0) + 1) * (exp(theta(1, 0) + 1)))));
+      double denom = (1.0 - g) * n - BMR;
+      grad[0] = (n * g * (1.0 - g)) / denom;
+      grad[1] = -((1.0 - g) * n * (1.0 - n)) / denom;
       grad[2] = -1.0;  // alpha
     }
 

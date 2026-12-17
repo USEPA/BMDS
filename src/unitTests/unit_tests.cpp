@@ -2,11 +2,18 @@
 #include "unit_tests.h"
 
 #include <cmath>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
+#include "DichGammaBMD_NC.h"
+#include "DichHillBMD_NC.h"
+#include "DichLogLogisticBMD_NC.h"
+#include "DichLogProbitBMD_NC.h"
 #include "DichLogisticBMD_NC.h"
 #include "DichProbitBMD_NC.h"
+#include "DichQlinearBMD_NC.h"
+#include "DichWeibullBMD_NC.h"
 #include "IDPrior.h"
 #include "IDPriorMCMC.h"
 #include "assert.h"
@@ -134,6 +141,7 @@ int run_all_unitTests() {
   additional_dicho_calcs_test();
   // rg_dg_test();
   // bridge_sample_test();
+  dicho_constraint_gradients_test();
 
   return 0;
 }
@@ -2253,4 +2261,149 @@ void additional_dicho_calcs_test() {
   expect_true(essentiallyEqual(bmdsAOD.dfRed, expDFRed, 1));
   expect_true(essentiallyEqual(bmdsAOD.pvFit, expPVFit, 1e-3));
   expect_true(essentiallyEqual(bmdsAOD.pvRed, expPVRed, 1e-3));
+}
+
+void dicho_constraint_gradients_test() {
+  const double eps = 1e-7;
+  const double absTol = 1e-7;
+  const double relTol = 1e-6;
+
+  auto checkGradient = [&](const Eigen::VectorXd &theta,
+                           const std::function<double(const Eigen::VectorXd &, double *)> &fn) {
+    const int n = static_cast<int>(theta.size());
+    std::vector<double> analytic(n, 0.0);
+    fn(theta, analytic.data());
+
+    for (int i = 0; i < n; ++i) {
+      Eigen::VectorXd theta_plus = theta;
+      Eigen::VectorXd theta_minus = theta;
+      theta_plus(i) += eps;
+      theta_minus(i) -= eps;
+
+      const double f_plus = fn(theta_plus, nullptr);
+      const double f_minus = fn(theta_minus, nullptr);
+      const double fd = (f_plus - f_minus) / (2.0 * eps);
+
+      const double diff = std::fabs(analytic[i] - fd);
+      const double tol = absTol + relTol * std::fabs(fd);
+      expect_true(std::isfinite(analytic[i]) && std::isfinite(fd) && diff <= tol);
+    }
+  };
+
+  Eigen::MatrixXd Y(3, 2);
+  Y << 2.0, 50.0, 10.0, 50.0, 35.0, 50.0;
+
+  Eigen::MatrixXd X(3, 1);
+  X << 0.0, 1.0, 5.0;
+
+  const double BMR = 0.10;
+  const double BMD = 2.5;
+  const double BMD_sub1 = 0.4;
+  const double inequality = 1.5;
+
+  // 1. Dichotomous Hill
+  {
+    dich_hillModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(3);
+    theta << -1.5, 0.8, -0.5;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+
+    for (bool geq : {true, false}) {
+      for (double bmd_val : {BMD, BMD_sub1}) {
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_EXTRA_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_ADDED_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+      }
+    }
+  }
+
+  // 2. Dichotomous Log-Logistic
+  {
+    dich_loglogisticModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(2);
+    theta << -1.8, -0.4;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+
+    for (bool geq : {true, false}) {
+      for (double bmd_val : {BMD, BMD_sub1}) {
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_EXTRA_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_ADDED_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+      }
+    }
+  }
+
+  // 3. Dichotomous Gamma
+  {
+    dich_gammaModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(3);
+    theta << -1.6, 1.5, 1.0;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+
+  // 4. Dichotomous Weibull
+  {
+    dich_weibullModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(3);
+    theta << -1.6, 1.3, 1.0;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+
+  // 5. Dichotomous Quantal-Linear
+  {
+    dich_qlinearModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(1);
+    theta << -1.6;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+
+  // 6. Dichotomous Log-Probit
+  {
+    dich_logProbitModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(2);
+    theta << -1.6, -0.3;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
 }
