@@ -277,7 +277,12 @@ std::vector<double> lognormalEXPONENTIAL_BMD_NC::bmd_start_stddev_clean(
   mu = exp(mu.array());
 
   double temp = mu(1, 0) / mu(0, 0);
-  temp = 2.0 * log(log(temp) / BMRF);
+  //  temp = 2.0 * log(log(temp) / BMRF);
+  double ratio = log(temp) / BMRF;
+  if (!std::isfinite(ratio) || ratio <= 1e-12) {
+    ratio = 1e-12;
+  }
+  temp = 2.0 * log(ratio);
 
   x[x.size() - 1] = temp;
   return x;

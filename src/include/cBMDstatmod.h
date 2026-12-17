@@ -399,50 +399,110 @@ optimizationResult cfindMAX_W_EQUALITY(
 template <class LL, class PR>
 double neg_pen_likelihood_contbound(unsigned n, const double *b, double *grad, void *data) {
   c_optimInfo<LL, PR> *model = (c_optimInfo<LL, PR> *)data;
-  model->sm->parameter_to_remove(model->BMDType);
+  //  model->sm->parameter_to_remove(model->BMDType);
   int p_remove = model->sm->parameter_to_remove(model->BMDType);
-  int count = 0;
-  //	double *tempgrad = new double[n + 1];
-  std::vector<double> x(n + 1);  // add one to the number of parameters
-                                 // LCO DEBUG ofstream file;
-                                 // file.open("bmds.log", fstream::app);
-  // file << " ***HELLO" __FUNCTION__ << " at line: " << __LINE__ << endl;
-  // file.close();
-  // copy over the extra
-  for (int i = 0; i < n + 1; i++) {
-    if (i != p_remove) {
-      x[i] = b[count];
-      count++;
-    }
-  }
-  count = 0;
-
-  x = model->sm->bound_fix(
-      x, model->BMDType, model->BMR, model->add_info, model->cBMD, model->isInc
-  );
-  // cout << endl;
-  // for (double b : x) cout << b << endl;
-  // cout << endl;
-
-  Eigen::MatrixXd theta(x.size(), 1);
-
-  for (int i = 0; i < n + 1; i++) {
-    theta(i, 0) = x[i];
-  }
-  // cout << model->sm->negPenLike(theta) << endl;
-  if (grad) {  // if there is a gradient
-    Eigen::MatrixXd mgrad = model->sm->gradient(theta);
-
-    for (int i = 0; i < n + 1; i++) {
+  //  int count = 0;
+  //  //	double *tempgrad = new double[n + 1];
+  //  std::vector<double> x(n + 1);  // add one to the number of parameters
+  //                                 // LCO DEBUG ofstream file;
+  //                                 // file.open("bmds.log", fstream::app);
+  //  // file << " ***HELLO" __FUNCTION__ << " at line: " << __LINE__ << endl;
+  //  // file.close();
+  //  // copy over the extra
+  //  for (int i = 0; i < n + 1; i++) {
+  //    if (i != p_remove) {
+  //      x[i] = b[count];
+  //      count++;
+  auto eval_reduced = [&](const std::vector<double> &b_vec) -> double {
+    std::vector<double> x(n + 1, 0.0);
+    int count = 0;
+    for (int i = 0; i < static_cast<int>(n) + 1; i++) {
       if (i != p_remove) {
-        grad[count] = mgrad(i, 0);  // remove the
+        x[i] = b_vec[count++];
+      }
+    }
+    //  }
+    //  count = 0;
+    //
+    //  x = model->sm->bound_fix(
+    //      x, model->BMDType, model->BMR, model->add_info, model->cBMD, model->isInc
+    //  );
+    //  // cout << endl;
+    //  // for (double b : x) cout << b << endl;
+    //  // cout << endl;
+    x = model->sm->bound_fix(
+        x, model->BMDType, model->BMR, model->add_info, model->cBMD, model->isInc
+    );
+
+    //  Eigen::MatrixXd theta(x.size(), 1);
+    Eigen::MatrixXd theta(n + 1, 1);
+    for (int i = 0; i < static_cast<int>(n) + 1; i++) {
+      theta(i, 0) = x[i];
+    }
+    return model->sm->negPenLike(theta);
+  };
+
+  std::vector<double> b_curr(b, b + n);
+  double f0 = eval_reduced(b_curr);
+
+  //  for (int i = 0; i < n + 1; i++) {
+  //    theta(i, 0) = x[i];
+  //  }
+  //  // cout << model->sm->negPenLike(theta) << endl;
+  if (grad) {  // if there is a gradient
+               //    Eigen::MatrixXd mgrad = model->sm->gradient(theta);
+    Eigen::MatrixXd lb_full = model->sm->parmLB();
+    Eigen::MatrixXd ub_full = model->sm->parmUB();
+    std::vector<double> lb(n), ub(n);
+    int count = 0;
+    for (int i = 0; i < static_cast<int>(n) + 1; i++) {
+      if (i != p_remove) {
+        lb[count] = lb_full(i, 0);
+        ub[count] = ub_full(i, 0);
         count++;
       }
+    }
+
+    double mpres = std::pow(1.0e-16, 0.5);
+    std::vector<double> b_pert = b_curr;
+
+    //    for (int i = 0; i < n + 1; i++) {
+    //      if (i != p_remove) {
+    //        grad[count] = mgrad(i, 0);  // remove the
+    //        count++;
+    for (unsigned i = 0; i < n; i++) {
+      double xi = b_curr[i];
+      double h = (std::fabs(xi) > DBL_EPSILON) ? mpres * std::fabs(xi) : mpres;
+      double temp = xi + h;
+      h = temp - xi;
+
+      bool can_plus = (xi + h <= ub[i]);
+      bool can_minus = (xi - h >= lb[i]);
+
+      if (can_plus && can_minus) {
+        b_pert[i] = xi + h;
+        double f1 = eval_reduced(b_pert);
+        b_pert[i] = xi - h;
+        double f2 = eval_reduced(b_pert);
+        grad[i] = (f1 - f2) / (2.0 * h);
+      } else if (can_plus) {
+        b_pert[i] = xi + h;
+        double f1 = eval_reduced(b_pert);
+        grad[i] = (f1 - f0) / h;
+      } else if (can_minus) {
+        b_pert[i] = xi - h;
+        double f2 = eval_reduced(b_pert);
+        grad[i] = (f0 - f2) / h;
+      } else {
+        grad[i] = 0.0;
+      }
+      b_pert[i] = xi;
     }
   }
   //	delete tempgrad;
 
-  return model->sm->negPenLike(theta);
+  //  return model->sm->negPenLike(theta);
+  return f0;
 }
 
 /***************************************************************************************
@@ -506,28 +566,31 @@ optimizationResult cfindMAX_W_BOUND(
   int opt_iter = 0;
   //////////////////////////////////////////////////////////////////////////////
   nlopt::opt opt2(nlopt::LD_LBFGS, vecSize);
-  opt2.set_initial_step(1e-4);
+  opt2.set_initial_step(1e-5);
   opt2.set_min_objective(neg_pen_likelihood_contbound<LL, PR>, &info);
   opt2.set_lower_bounds(lb);
   opt2.set_upper_bounds(ub);
-  opt2.set_xtol_abs(5e-4);
+  opt2.set_xtol_abs(1e-7);
+  opt2.set_xtol_rel(1e-7);
   opt2.set_maxeval(20000);
   //////////////////////////////////////////////////////////////////////////////
   nlopt::opt opt(nlopt::LN_BOBYQA, vecSize);
-  opt.set_initial_step(1e-4);
+  opt.set_initial_step(1e-5);
   opt.set_min_objective(neg_pen_likelihood_contbound<LL, PR>, &info);
   opt.set_lower_bounds(lb);
   opt.set_upper_bounds(ub);
-  opt.set_xtol_abs(5e-4);
+  opt.set_xtol_abs(1e-7);
+  opt.set_xtol_rel(1e-7);
   opt.set_maxeval(20000);
 
   nlopt::opt opt3(nlopt::LN_SBPLX, vecSize);
-  opt.set_initial_step(1e-4);
-  opt.set_min_objective(neg_pen_likelihood_contbound<LL, PR>, &info);
-  opt.set_lower_bounds(lb);
-  opt.set_upper_bounds(ub);
-  opt.set_xtol_abs(5e-4);
-  opt.set_maxeval(20000);
+  opt3.set_initial_step(1e-5);
+  opt3.set_min_objective(neg_pen_likelihood_contbound<LL, PR>, &info);
+  opt3.set_lower_bounds(lb);
+  opt3.set_upper_bounds(ub);
+  opt3.set_xtol_abs(1e-7);
+  opt3.set_xtol_rel(1e-7);
+  opt3.set_maxeval(20000);
   ///////////////////////////////////////////////////////////////////////////////
 
   while (!good_opt && opt_iter <= 2) {
@@ -629,6 +692,53 @@ Eigen::MatrixXd profile_cBMDNC(
   Eigen::MatrixXd ret1(3, 1), ret2, fParms;
   std::list<Eigen::MatrixXd> CL, temp1, temp2;
 
+  // Helper lambda to run a profile step from the current warm-start plus
+  // boundary/interior multi-start candidates so the optimizer does not remain
+  // trapped on a suboptimal local branch (e.g., power parameter d = 1 vs 18).
+  auto solve_profile_step = [&](const Eigen::MatrixXd &warm_start,
+                                double cand_bmd) -> optimizationResult {
+    std::vector<Eigen::MatrixXd> candidates;
+    candidates.push_back(warm_start);
+    candidates.push_back(M->getEST());
+
+    Eigen::MatrixXd lb = M->parmLB();
+    Eigen::MatrixXd ub = M->parmUB();
+    int p_remove = M->parameter_to_remove(BMDType);
+
+    for (int j = 0; j < M->nParms(); j++) {
+      if (j == p_remove || M->isFixed[j]) continue;
+      // if (std::isfinite(lb(j, 0)) && std::isfinite(ub(j, 0)) && ub(j, 0) > lb(j, 0)) {
+      if (lb(j, 0) == 1.0 && ub(j, 0) == 18.0) {
+        Eigen::MatrixXd cand_lo = warm_start;
+        cand_lo(j, 0) = lb(j, 0);
+        candidates.push_back(cand_lo);
+
+        Eigen::MatrixXd cand_hi = warm_start;
+        cand_hi(j, 0) = ub(j, 0);
+        candidates.push_back(cand_hi);
+      }
+    }
+
+    optimizationResult best_res;
+    best_res.result = nlopt::FAILURE;
+    best_res.functionV = std::numeric_limits<double>::quiet_NaN();
+    best_res.max_parms = Eigen::MatrixXd::Zero(M->nParms(), 1);
+
+    for (const auto &cand : candidates) {
+      optimizationResult cur =
+          (M->type_of_profile(BMDType) == PROFILE_EQUALITY)
+              ? cfindMAX_W_EQUALITY<LL, PR>(
+                    M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob
+                )
+              : cfindMAX_W_BOUND<LL, PR>(M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob);
+      if (std::isfinite(cur.functionV) &&
+          (!std::isfinite(best_res.functionV) || cur.functionV < best_res.functionV)) {
+        best_res = cur;
+      }
+    }
+    return best_res;
+  };
+
   double CLIKE = MAP_LIKE;
   int max_iters = 0;
   double CBMD = BMD * (1.0 - BMDchange);
@@ -643,11 +753,13 @@ Eigen::MatrixXd profile_cBMDNC(
 
   while (fabs(MAP_LIKE - CLIKE) < totalChange && max_iters < 300) {
     // fit the profile likelihood
-    if (M->type_of_profile(BMDType) == PROFILE_EQUALITY) {
-      oR = cfindMAX_W_EQUALITY<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
-    } else {
-      oR = cfindMAX_W_BOUND<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
-    }
+    //    if (M->type_of_profile(BMDType) == PROFILE_EQUALITY) {
+    //      oR = cfindMAX_W_EQUALITY<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing,
+    //      tail_prob);
+    //    } else {
+    //      oR = cfindMAX_W_BOUND<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
+    //    }
+    oR = solve_profile_step(parms, CBMD);
 
     parms = oR.max_parms;
     result(0, 0) = oR.functionV;
@@ -673,11 +785,13 @@ Eigen::MatrixXd profile_cBMDNC(
   error = false;
 
   while (fabs(MAP_LIKE - CLIKE) < totalChange && max_iters < 300 && !error) {
-    if (M->type_of_profile(BMDType) == PROFILE_EQUALITY) {
-      oR = cfindMAX_W_EQUALITY<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
-    } else {
-      oR = cfindMAX_W_BOUND<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
-    }
+    //    if (M->type_of_profile(BMDType) == PROFILE_EQUALITY) {
+    //      oR = cfindMAX_W_EQUALITY<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing,
+    //      tail_prob);
+    //    } else {
+    //      oR = cfindMAX_W_BOUND<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
+    //    }
+    oR = solve_profile_step(parms, CBMD);
 
     parms = oR.max_parms;
     result(0, 0) = oR.functionV;
