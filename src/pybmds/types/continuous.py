@@ -585,8 +585,21 @@ class ContinuousGof(BaseModel):
             roi=residual_of_interest(bmd, doses, residual.tolist()),
         )
 
+    def _fitted_log_variance(self) -> np.ndarray:
+        # The stored fitted mean and SD are arithmetic moments.
+        valid = (
+            np.isfinite(self.est_mean)
+            & np.isfinite(self.est_sd)
+            & (self.est_mean > 0)
+            & (self.est_sd >= 0)
+        )
+        cv = np.full_like(self.est_mean, np.nan)
+        np.divide(self.est_sd, self.est_mean, out=cv, where=valid)
+        return np.log1p(cv**2)
+
     def get_tbl_data_means(self, disttype: constants.DistType):
         if disttype == constants.DistType.log_normal:
+            fitted_median = self.est_mean * np.exp(-self._fitted_log_variance() / 2)
             headers = (
                 "Dose|N|Sample Mean|Approximate Sample Median|Model Fitted Median|Scaled Residual"
             )
@@ -596,7 +609,7 @@ class ContinuousGof(BaseModel):
                     self.size[idx],
                     self.obs_mean[idx],
                     self.calc_mean[idx],
-                    self.est_mean[idx],
+                    fitted_median[idx],
                     self.residual[idx],
                 )
                 for idx in range(len(self.dose))
@@ -618,6 +631,7 @@ class ContinuousGof(BaseModel):
 
     def get_tbl_data_sds(self, disttype: constants.DistType):
         if disttype == constants.DistType.log_normal:
+            fitted_gsd = np.exp(np.sqrt(self._fitted_log_variance()))
             headers = "Dose|N|Sample SD|Approximate Sample GSD|Model Fitted GSD|Scaled Residual"
             data = [
                 (
@@ -625,7 +639,7 @@ class ContinuousGof(BaseModel):
                     self.size[idx],
                     self.obs_sd[idx],
                     self.calc_sd[idx],
-                    self.est_sd[idx],
+                    fitted_gsd[idx],
                     self.residual[idx],
                 )
                 for idx in range(len(self.dose))

@@ -67,8 +67,8 @@ Eigen::MatrixXd X_compute_mean(
   return rValue;
 }
 template <class LL>
-Eigen::MatrixXd X_cov(Eigen::MatrixXd theta, Eigen::MatrixXd Y, Eigen::MatrixXd D) {
-  LL data_likelihood(Y, D, 1);
+Eigen::MatrixXd X_cov(Eigen::MatrixXd theta, Eigen::MatrixXd Y, Eigen::MatrixXd D, int degree = 1) {
+  LL data_likelihood(Y, D, degree);
 
   Eigen::MatrixXd rValue = data_likelihood.variance(theta);  //*Y.col(1).array(); // n*p*(1-p)
   rValue = rValue.array() * Y.col(1).array();
@@ -153,7 +153,8 @@ void estimate_ma_laplace(
  *                  that use the exact same estimation algorithms for continuous data.
  */
 void estimate_sm_laplace(
-    dichotomous_analysis *DA, dichotomous_model_result *res, bool do_a_rescale = true
+    dichotomous_analysis *DA, dichotomous_model_result *res, bool do_a_rescale = true,
+    Eigen::MatrixXd *fit_cov = nullptr
 );
 
 /* Function: estimate_sm_mcmc

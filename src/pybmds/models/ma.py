@@ -1,4 +1,3 @@
-import numpy as np
 from pydantic import Field
 
 from ..constants import PriorClass
@@ -18,22 +17,10 @@ class BmdModelAveragingDichotomous(BmdModelAveraging):
 
     def execute(self) -> DichotomousModelAverageResult:
         is_loud = self.settings.priors.prior_class is PriorClass.bayesian_loud
-        model_weights = self.session.ma_weights
-        if is_loud:
-            model_indexes = [self.session.models.index(model) for model in self.models]
-            model_weights = np.asarray(model_weights, dtype=float)
-            if model_weights.size == len(self.session.models):
-                model_weights = model_weights[model_indexes]
-            elif model_weights.size != len(self.models):
-                model_weights = model_weights[model_indexes]
-            total_weight = model_weights.sum()
-            if total_weight > 0:
-                model_weights = model_weights / total_weight
-
         self.structs = DichotomousModelAverage(
             self.session.dataset,
             self.models,
-            model_weights,
+            self._model_weights(),
             self.settings.priors.prior_class,
             self.session.weight_option,
         )

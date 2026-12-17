@@ -167,7 +167,7 @@ double lognormalPOWER_BMD_NC::bmd_start_stddev(
     unsigned n, const double *b, double *grad, void *data
 ) {
   // key off of mu in this one
-  start_data *sdata = (start_data *)data;
+  const auto *sdata = static_cast<const start_dataLN *>(data);
   Eigen::MatrixXd theta = sdata->theta;
 
   Eigen::MatrixXd d(2, 1);
@@ -176,17 +176,16 @@ double lognormalPOWER_BMD_NC::bmd_start_stddev(
   for (int i = 0; i < n; i++) {
     theta_2(i, 0) = b[i];
   }
-  Eigen::MatrixXd t_median = mean(theta_2, d);
-  t_median = exp(t_median.array());
-
-  double temp = fabs(t_median(1, 0) - t_median(0, 0)) / t_median(0, 0) + 1;
-  temp = log(temp) / sdata->BMRF;
-  temp = 2.0 * log(temp);  // we found the std dev take the log and "square it"
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = sdata->isIncreasing ? sdata->BMRF : -sdata->BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  if (!(sigma > 0.0)) return INFINITY;
+  const double log_variance = 2.0 * log(sigma);
 
   double returnV = 0.0;
 
   // compute the squared Euclidean Distance
-  returnV += pow(temp - theta(n - 1, 0), 2.0);  // variance parameter
+  returnV += pow(log_variance - theta(n - 1, 0), 2.0);  // variance parameter
   for (int i = 0; i < n - 1; i++) {
     returnV += pow(theta(i, 0) - b[i], 2.0);
   }
@@ -201,18 +200,13 @@ std::vector<double> lognormalPOWER_BMD_NC::bmd_start_stddev_clean(
   Eigen::MatrixXd d(2, 1);
   d << 0.0, BMD;
   Eigen::MatrixXd theta_2(x.size(), 1);
-  ;
   for (int i = 0; i < x.size(); i++) {
     theta_2(i, 0) = x[i];
   }
-  Eigen::MatrixXd t_median = mean(theta_2, d);
-  t_median = exp(t_median.array());
-
-  double temp = fabs(t_median(1, 0) - t_median(0, 0)) / t_median(0, 0) + 1;
-  temp = log(temp) / BMRF;
-  temp = 2.0 * log(temp);  // we found the std dev take the log and "square it"
-
-  x[x.size() - 1] = temp;
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = isIncreasing ? BMRF : -BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  x[x.size() - 1] = 2.0 * log(sigma);
   return x;
 }
 

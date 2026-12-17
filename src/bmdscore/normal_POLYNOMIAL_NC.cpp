@@ -716,35 +716,35 @@ double normalPOLYNOMIAL_BMD_NC::bmd_reldev(Eigen::MatrixXd theta, double BMRF, b
 
 double normalPOLYNOMIAL_BMD_NC::bmd_point(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {
   double min = 0.0;
-  double mid = 0.0;
-  double max = 0.0;
-  double mu_zero = 0.0;
-
+  double max = X.maxCoeff();
+  double mid = (min + max) * 0.5;
   Eigen::MatrixXd d(3, 1);
   d << min, mid, max;
   Eigen::MatrixXd t_mean = mean(theta, d);
-  mu_zero = t_mean(0, 0);
+
+  if (t_mean(0, 0) == BMRF) {
+    return 0.0;
+  }
+  if (isIncreasing ? t_mean(0, 0) > BMRF : t_mean(0, 0) < BMRF) {
+    return INFINITY;
+  }
 
   int niter = 0;
-
-  while (isIncreasing ? t_mean(2, 0) - BMRF < 0 : t_mean(2, 0) - BMRF > 0 && niter < 10) {
+  while ((isIncreasing ? t_mean(2, 0) < BMRF : t_mean(2, 0) > BMRF) && niter < 10) {
     niter++;
     max *= 2.0;
-
-    d << min, mid, max;
     mid = (min + max) * 0.5;
+    d << min, mid, max;
     t_mean = mean(theta, d);
   }
 
-  if (niter == 10 || isIncreasing ? t_mean(0, 0) > BMRF
-                                  : t_mean(0, 0) < BMRF) {  // depends on if we are
-                                                            // increasing or decreasing
-    return INFINITY;  // we have gone above a reasonable value for the
-                      // search for the BMD return INFINITY.
+  if (isIncreasing ? t_mean(2, 0) < BMRF : t_mean(2, 0) > BMRF) {
+    return INFINITY;
   }
+
   double test = t_mean(1, 0) - BMRF;
   niter = 0;
-  while (fabs(test) > 1e-7 && niter < 100) {  // zero in on the BMD
+  while (fabs(test) > 1e-7 && niter < 100) {
     if (isIncreasing ? test > 0 : test < 0) {
       max = mid;
     } else {
@@ -756,11 +756,7 @@ double normalPOLYNOMIAL_BMD_NC::bmd_point(Eigen::MatrixXd theta, double BMRF, bo
     test = t_mean(1, 0) - BMRF;
     niter++;
   }
-  if (niter > 100) {
-    // failed and could not find a BMD
-    return std::nan("-1");
-  }
-  return mid;
+  return fabs(test) <= 1e-7 ? mid : INFINITY;
 }
 
 double normalPOLYNOMIAL_BMD_NC::bmd_extra(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {
