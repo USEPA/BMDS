@@ -8682,12 +8682,12 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
     double t1_lb = -DBL_MAX;
     double t1_ub = DBL_MAX;
     if (objData->smax > 0.0) {
-      t1_lb = std::max(t1_lb, -p[0] / objData->smax);
-      t1_ub = std::min(t1_ub, (1.0 - p[0]) / objData->smax);
+      t1_lb = (std::max)(t1_lb, -p[0] / objData->smax);
+      t1_ub = (std::min)(t1_ub, (1.0 - p[0]) / objData->smax);
     }
     if (objData->smin < 0.0) {
-      t1_lb = std::max(t1_lb, (1.0 - p[0]) / objData->smin);
-      t1_ub = std::min(t1_ub, -p[0] / objData->smin);
+      t1_lb = (std::max)(t1_lb, (1.0 - p[0]) / objData->smin);
+      t1_ub = (std::min)(t1_ub, -p[0] / objData->smin);
     }
     lb[2] = (t1_lb > -DBL_MAX) ? t1_lb : 0.0;
     ub[2] = (t1_ub < DBL_MAX) ? t1_ub : 1.0;
