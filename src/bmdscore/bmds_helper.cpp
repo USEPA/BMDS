@@ -9166,11 +9166,10 @@ double NCTR_lk(std::vector<double> p, struct nestedObjData *objData) {
     } else {
       for (int k = 1; k <= j; k++) {
         tm = 1.0 - probs[i] + (k - 1) * p[plus4];
-        if (tm < CloseToZero) {
-          tm2 += (std::numeric_limits<double>::max)();
-        } else {
-          tm2 += log(tm);
-        }
+        // At the upper probability clamp, 1 - p can round just below CloseToZero.
+        // It is still a valid positive likelihood term.
+        if (tm <= 0.0) return std::numeric_limits<double>::infinity();
+        tm2 += log(tm);
       }
     }
     j = (int)(Yn[i] + Yp[i]);
@@ -9980,7 +9979,6 @@ double BMDL_func_nctr(
   ptmp[1] = ptmp[1] * pow(xmax, ptmp[4]);
 
   double retVal = opt_nctr(ptmp, objData);
-  std::cerr << "PROFILE " << D << " " << BMD_lk << " " << objData->xlk << " " << retVal << " " << ptmp[4] << std::endl;
   objData->Spec = SpecOrig;
 
   if (retVal < 0) {

@@ -5,10 +5,11 @@ import pandas as pd
 import pytest
 
 import pybmds
-from pybmds.constants import PriorClass
+from pybmds.constants import BMDS_BLANK_VALUE, PriorClass
 from pybmds.datasets import NestedDichotomousDataset
 from pybmds.models import nested_dichotomous
 from pybmds.plotting import nested_dichotomous as nested_plotting
+from pybmds.types.nested_dichotomous import IntralitterCorrelation, LitterSpecificCovariate
 
 
 class TestNestedLogistic:
@@ -82,7 +83,8 @@ class TestNestedLogistic:
         assert result.has_completed is True
         assert result.bmd == pytest.approx(6.324730, abs=0.005)
         assert result.bmdl == pytest.approx(4.491577, abs=0.005)
-        assert result.bmdu == pytest.approx(14.23064, abs=0.005)
+        # Independent beta-binomial profile at a 1.352772 drop from the fitted LL.
+        assert result.bmdu == pytest.approx(15.77351, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
 
@@ -194,10 +196,47 @@ class TestNctr:
         assert result.has_completed is True
         assert result.bmd == pytest.approx(7.876428, abs=0.005)
         assert result.bmdl == pytest.approx(6.190368, abs=0.005)
-        # The below assertion will be addressed with BMDS-499
-        assert result.bmdu == pytest.approx(11.80810, abs=0.005)
+        # Independent beta-binomial profile at a 1.352772 drop from the fitted LL.
+        assert result.bmdu == pytest.approx(15.14670, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
+
+
+@pytest.mark.parametrize(
+    "model_class, expected_bmdu",
+    [(nested_dichotomous.Nctr, 26.33202), (nested_dichotomous.NestedLogistic, 26.09892)],
+)
+def test_upper_bound_at_ten_percent_extra_risk(nd_dataset4, model_class, expected_bmdu):
+    # Refit the constrained beta-binomial likelihood independently with SciPy SLSQP
+    # and solve LL(D) = fitted LL - 1.352772. Both roots require expanding past 1.5 BMD.
+    result = model_class(nd_dataset4, settings=dict(bmr=0.1, bootstrap_seed=1)).execute()
+    assert result.has_completed
+    assert result.bmdu == pytest.approx(expected_bmdu, abs=0.005)
+
+
+@pytest.mark.parametrize(
+    "model_class", [nested_dichotomous.Nctr, nested_dichotomous.NestedLogistic]
+)
+def test_unbracketed_upper_bound_is_missing(model_class):
+    # The response is too shallow to exclude a flat fit at 95% confidence.
+    sizes = [10, 13, 9, 12, 11, 14, 8, 12, 10, 13, 9, 11, 12, 10, 14, 9, 13, 11]
+    dataset = NestedDichotomousDataset(
+        doses=[0] * 6 + [20] * 6 + [100] * 6,
+        litter_ns=sizes,
+        litter_covariates=sizes,
+        incidences=[1] * 6 + [1, 1, 1, 1, 2, 2] + [1, 1, 1, 2, 2, 2],
+    )
+    settings = dict(
+        bmr=0.1,
+        bootstrap_seed=1,
+        bootstrap_iterations=10,
+        litter_specific_covariate=LitterSpecificCovariate.Unused,
+        intralitter_correlation=IntralitterCorrelation.Zero,
+    )
+    result = model_class(dataset, settings=settings).execute()
+    assert result.has_completed
+    assert 0 < result.bmdl < result.bmd
+    assert result.bmdu == BMDS_BLANK_VALUE
 
 
 class TestSession:
