@@ -474,6 +474,47 @@ def test_point_estimate(cdataset, cdataset3, model_class, disttype, increasing, 
     assert response[0] == pytest.approx(target, rel=1e-5)
 
 
+@pytest.mark.parametrize(
+    "model_class,restricted",
+    [
+        (continuous.ExponentialM3, True),
+        (continuous.ExponentialM5, True),
+        (continuous.Hill, True),
+        (continuous.Polynomial, True),
+        (continuous.Power, True),
+        (continuous.Linear, False),
+        (continuous.Hill, False),
+        (continuous.Polynomial, False),
+        (continuous.Power, False),
+    ],
+)
+def test_unreachable_point_estimate(model_class, restricted):
+    dataset = pybmds.ContinuousDataset(
+        doses=[0, 50, 100, 200, 400],
+        ns=[20] * 5,
+        means=[5.26, 5.76, 6.13, 8.24, 9.23],
+        stdevs=[2.23, 1.47, 2.47, 2.24, 1.56],
+    )
+    settings = dict(
+        bmr_type=ContinuousRiskType.PointEstimate,
+        bmr=1.0,
+        is_increasing=True,
+        priors=PriorClass.frequentist_restricted
+        if restricted
+        else PriorClass.frequentist_unrestricted,
+    )
+    if model_class is continuous.Polynomial:
+        settings["degree"] = 2
+    model = model_class(dataset, settings)
+    result = model.execute()
+
+    assert not result.has_completed
+    assert model.structs.result.bmd == BMDS_BLANK_VALUE
+    assert result.bmdl == result.bmd == result.bmdu == BMDS_BLANK_VALUE
+    assert result.fit.bmd_dist.size == 0
+    assert np.isfinite(result.fit.aic) and result.fit.aic != BMDS_BLANK_VALUE
+
+
 def test_lognormal_gof_uses_log_variance():
     doses = np.array([0.0, 0.07, 0.15, 0.25, 0.38, 0.54, 0.72, 0.85, 1.0])
     means = 9.19 * (3 - 2 * np.exp(-((2.4 * doses) ** 1.4)))

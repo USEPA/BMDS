@@ -604,7 +604,7 @@ class Session:
     def _model_average_index(self, model) -> int | None:
         if self.model_average is None or not self.model_average.has_results:
             return None
-        return next (
+        return next(
             (i for i, ma_model in enumerate(self.model_average.models) if ma_model is model),
             None,
         )

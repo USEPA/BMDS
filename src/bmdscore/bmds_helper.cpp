@@ -1379,16 +1379,21 @@ void BMDS_ENTRY_API __stdcall runBMDSContAnalysis(
 
   clean_cont_results(res, bmdsRes, aod, gof);
 
-  bool goodCDF = false;
-  for (int i = 0; i < res->dist_numE; i++) {
-    if (res->bmd_dist[i] != BMDS_MISSING) {
-      goodCDF = true;
-    }
+  // An unreachable point target can yield a nonpositive dose even when the fit succeeds.
+  if (!std::isfinite(res->bmd) || res->bmd <= 0.0) {
+    res->bmd = BMDS_MISSING;
+    bmdsRes->BMD = BMDS_MISSING;
+    bmdsRes->BMDL = BMDS_MISSING;
+    bmdsRes->BMDU = BMDS_MISSING;
+    std::fill_n(res->bmd_dist, 2 * res->dist_numE, BMDS_MISSING);
+    return;
   }
 
-  if (bmdsRes->BMD != BMDS_MISSING && !std::isinf(bmdsRes->BMD) && std::isfinite(bmdsRes->BMD) &&
-      goodCDF) {
-    bmdsRes->validResult = true;
+  for (int i = 0; i < res->dist_numE; i++) {
+    if (res->bmd_dist[i] > 0.0) {
+      bmdsRes->validResult = true;
+      break;
+    }
   }
   // //compute confidence number
   // std::cout<<"cov: " << cov << std::endl;
