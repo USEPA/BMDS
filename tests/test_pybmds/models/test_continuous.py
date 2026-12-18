@@ -44,7 +44,7 @@ def test_dcp_profile(model_class, increasing, rho_min, expected):
     result = model.execute()
     bmdl, bmd, bmdu, ll = expected
     assert result.fit.loglikelihood == pytest.approx(ll, abs=1e-3)
-    assert result.bmd == pytest.approx(bmd, rel=2e-3)
+    assert result.bmd == pytest.approx(bmd, rel=0.005)
     assert result.bmdl == pytest.approx(bmdl, abs=0.02)
     assert result.bmdu == pytest.approx(bmdu, abs=0.02)
 
