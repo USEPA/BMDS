@@ -221,8 +221,8 @@ class bmd_cdf {
   }
 
   void set_prob_bounds(double true_min_p, double true_max_p) {
-    if (std::isfinite(true_min_p)) min_prob = std::max(min_prob, true_min_p);
-    if (std::isfinite(true_max_p)) max_prob = std::min(max_prob, true_max_p);
+    if (std::isfinite(true_min_p)) min_prob = (std::max)(min_prob, true_min_p);
+    if (std::isfinite(true_max_p)) max_prob = (std::min)(max_prob, true_max_p);
   }
 
   double P(double dose) {

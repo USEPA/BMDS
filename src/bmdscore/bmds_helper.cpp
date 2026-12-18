@@ -8134,10 +8134,10 @@ void Nested_Bootstrap(
     for (int k = 0; k < percentiles.size(); k++) {
       double temp = percentiles[k] * iterations;
       if ((ceilf(temp) == temp) && (floorf(temp) == temp)) {
-        perloc = std::max(1, std::min((int)temp, iterations));
+        perloc = (std::max)(1, (std::min)((int)temp, iterations));
         pctTemp[k] = SR_newsqsum[l][perloc - 1];
       } else {
-        perloc = std::max(1, std::min((int)ceilf(temp), iterations - 1));
+        perloc = (std::max)(1, (std::min)((int)ceilf(temp), iterations - 1));
         pctTemp[k] = (SR_newsqsum[l][perloc - 1] + SR_newsqsum[l][perloc]) / 2.0;
       }
     }
