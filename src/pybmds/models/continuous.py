@@ -20,8 +20,9 @@ class BmdModelContinuous(BmdModel):
 
         session = getattr(self, "session", None)
         if self.settings.priors.prior_class is PriorClass.bayesian_loud and session is not None:
-            summary = session.get_model_average_summary_for_model(self)
-            if summary is not None:
+            weights = session.get_model_average_weights_for_model(self)
+            if weights is not None:
+                prior, posterior = weights
                 return multi_lstrip(
                     f"""
                 Modeling Summary:
@@ -34,8 +35,8 @@ class BmdModelContinuous(BmdModel):
                 {self.results.gof.tbl(disttype=self.settings.disttype)}
 
                 LOUD Model-Average Weights:
-                Prior Weight: {summary.prior}
-                Posterior Weight: {summary.posterior}
+                Prior Weight: {prior}
+                Posterior Weight: {posterior}
 
                 Model-specific BMD values shown above are taken from the LOUD
                 model averaging result for this model.
