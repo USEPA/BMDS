@@ -633,7 +633,8 @@ optimizationResult findMAX(
 
   opt.set_lower_bounds(lb);
   opt.set_upper_bounds(ub);
-  opt.set_ftol_rel(1e-3);
+  opt.set_ftol_rel(1e-6);
+  opt.set_xtol_rel(1e-6);
 
   opt.set_maxeval(iter);
 
@@ -783,121 +784,103 @@ Eigen::MatrixXd profile_BMDNC(
   // double mapBMD = BMD; // current BMD evaluated at estimate M->getEST
   Eigen::MatrixXd parms = M->getEST();
   Eigen::MatrixXd X = M->returnX();
+  const Eigen::MatrixXd lb = M->parmLB();
+  const Eigen::MatrixXd ub = M->parmUB();
+  const int rp = M->removedParameter();
 
   double max_dose = X.maxCoeff();
 
   double MAP_LIKE = M->negPenLike(parms);
-  Eigen::MatrixXd ret1(3, 1), ret2, fParms;
-  std::list<Eigen::MatrixXd> CL, temp1, temp2;
+  Eigen::MatrixXd ret1(3, 1), fParms;
+  std::list<Eigen::MatrixXd> CL;
+
+  // Build multi-start candidates so the walk can escape flat logit(g) tails
+  auto build_candidates = [&](const Eigen::MatrixXd &warm) {
+    std::vector<Eigen::MatrixXd> cands;
+    cands.push_back(warm);
+
+    Eigen::MatrixXd mid = warm;
+    for (int p = 0; p < M->nParms(); ++p) {
+      if (p == rp || M->isFixed[p]) continue;
+      double lo = std::isfinite(lb(p, 0)) ? (std::max)(lb(p, 0), -10.0) : -5.0;
+      double hi = std::isfinite(ub(p, 0)) ? (std::min)(ub(p, 0), 10.0) : 5.0;
+      if (lo < hi) mid(p, 0) = 0.5 * (lo + hi);
+    }
+    cands.push_back(mid);
+
+    if (rp != 0 && !M->isFixed[0]) {
+      for (double eta_g : {-8.0, -5.0, -3.0, -1.5}) {
+        if (eta_g >= lb(0, 0) && eta_g <= ub(0, 0)) {
+          Eigen::MatrixXd cand = warm;
+          cand(0, 0) = eta_g;
+          cands.push_back(cand);
+        }
+      }
+    }
+    return cands;
+  };
+
+  // Evaluate a single profile step at target_bmd across warm-start and multi-start candidates.
+  // Returns true on success and updates `best_ret`, `cur_parms`, and `cur_fParms`.
+  auto solve_profile_step = [&](Eigen::MatrixXd &cur_parms, Eigen::MatrixXd &cur_fParms,
+                                double target_bmd, bool use_second_opinion,
+                                Eigen::MatrixXd &best_ret) -> bool {
+    bool found_valid = false;
+    best_ret(0, 0) = DBL_MAX;
+    best_ret(1, 0) = target_bmd;
+    best_ret(2, 0) = NLOPT_FAILURE;
+
+    auto accept_if_better = [&](const std::list<Eigen::MatrixXd> &res_list) {
+      if (res_list.size() <= 1) return;
+      auto it = res_list.begin();
+      Eigen::MatrixXd r_info = *it++;
+      Eigen::MatrixXd r_mParms = *it++;
+      Eigen::MatrixXd r_cParms = *it;
+      if (std::isfinite(r_info(0, 0)) && r_info(0, 0) < best_ret(0, 0)) {
+        best_ret = r_info;
+        cur_parms = r_mParms;
+        cur_fParms = r_cParms;
+        found_valid = true;
+      }
+    };
+
+    const auto cands = build_candidates(cur_parms);
+    for (const auto &cand : cands) {
+      std::list<Eigen::MatrixXd> t1 =
+          fit_profileLogic<LL, PR>(M, cand, isExtra, target_bmd, BMR, 10000, nlopt::LN_COBYLA);
+      accept_if_better(t1);
+    }
+
+    if (use_second_opinion) {
+      // Polish from the best COBYLA point (or warm-start if COBYLA failed) with LD_MMA
+      Eigen::MatrixXd mma_start = found_valid ? cur_parms : cands.front();
+      std::list<Eigen::MatrixXd> t2 =
+          fit_profileLogic<LL, PR>(M, mma_start, isExtra, target_bmd, BMR, 250, nlopt::LD_MMA);
+      accept_if_better(t2);
+    }
+
+    return found_valid;
+  };
 
   double CLIKE = MAP_LIKE;
   int max_iters = 0;
   double CBMD = BMD * (1.0 - BMDchange);
   double PLIKE = CLIKE;
 
-  bool error = false;
-
   ret1(0, 0) = PLIKE;
   ret1(1, 0) = BMD;
   ret1(2, 0) = 666;
   CL.push_front(ret1);
-  //
-  // Start off going down until the criteria is satified
+
+  // Step downward for BMDL
   while (fabs(MAP_LIKE - CLIKE) < totalChange && max_iters < 500 && CBMD > 1e-8) {
-    // fit the first profile likelihood option
-    temp1 = fit_profileLogic<LL, PR>(M, parms, isExtra, CBMD, BMR, 10000, nlopt::LN_COBYLA);
-
-    // if the profile fit is called using the
-    // robust option then we call the second optimizer
-    // second opinion
-    if (true) {
-      temp2 = fit_profileLogic<LL, PR>(M, parms, isExtra, CBMD, BMR, 250, nlopt::LD_MMA);
-      ret1 = temp1.front();
-      ret2 = temp2.front();
-
-      if (ret2(0, 0) < ret1(0, 0))  // second optimization was "the best"
-      {
-        if (temp2.size() == 1) {  // there was an error in the optimization
-          error = true;
-          for (Eigen::MatrixXd n : temp1) {
-            ret1 = n;
-          }
-        } else {
-          int k = 0;
-          for (Eigen::MatrixXd n : temp2) {
-            switch (k) {
-              case 1:
-                parms = n;
-                break;
-              case 2:
-                fParms = n;
-                break;
-              default:
-                ret1 = n;
-                break;
-            }
-            k++;
-          }
-        }
-      } else {  // first optimization was the best
-
-        if (temp1.size() == 1) {  // there was an error in the optimization
-          error = true;
-
-          for (Eigen::MatrixXd n : temp1) {
-            ret1 = n;
-          }
-        } else {
-          int k = 0;
-          for (Eigen::MatrixXd n : temp1) {
-            switch (k) {
-              case 1:
-                parms = n;
-                break;
-              case 2:
-                fParms = n;
-                break;
-              default:
-                ret1 = n;
-                break;
-            }
-            k++;
-          }
-        }
-      }
-
-    } else {
-      if (temp1.size() == 1) {  // there was an error in the optimization
-        error = true;
-        for (Eigen::MatrixXd n : temp1) {
-          ret1 = n;
-        }
-      } else {
-        int k = 0;
-        for (Eigen::MatrixXd n : temp1) {
-          switch (k) {
-            case 1:
-              parms = n;
-              break;
-            case 2:
-              fParms = n;
-              break;
-            default:
-              ret1 = n;
-              break;
-          }
-          k++;
-        }
-      }
-    }
-
-    //
+    bool ok = solve_profile_step(parms, fParms, CBMD, true, ret1);
     CLIKE = ret1(0, 0);
     PLIKE = CLIKE;
     CBMD *= 1 - BMDchange;
     CL.push_front(ret1);
     max_iters++;
-    if (error) {  // there was an error in the optimization we break
+    if (!ok) {
       break;
     }
   }
@@ -906,108 +889,18 @@ Eigen::MatrixXd profile_BMDNC(
   CBMD = BMD * (1.0 + BMDchange);
   int max_iters2 = 0;
   parms = M->getEST();
-  error = false;
 
-  // Now increase the BMD sequentially going up
-  // stop when we are 2.5 times greater than the maximum dose
+  // Step upward for BMDU (stop when 2.5x greater than max administered dose)
   while (max_iters2 < 200 && CBMD < 2.5 * max_dose && fabs(MAP_LIKE - CLIKE) < totalChange) {
-    // fit the first profile likelihood option
-    temp1 = fit_profileLogic<LL, PR>(M, parms, isExtra, CBMD, BMR, 10000, nlopt::LN_COBYLA);
-    //			CBMD, BMR, 10000,         nlopt::LD_MMA);
-    // if the profile fit is called using the
-    // robust option then we call the second optimizer
-    // second opinion
-    if (robust) {
-      temp2 = fit_profileLogic<LL, PR>(M, parms, isExtra, CBMD, BMR, 150, nlopt::LD_MMA);
-
-      ret1 = temp1.front();
-      ret2 = temp2.front();
-
-      if (ret2(0, 0) < ret1(0, 0))  // second optimization was "the best"
-      {
-        if (temp2.size() == 1) {  // there was an error in the optimization
-          error = true;
-          for (Eigen::MatrixXd n : temp1) {
-            ret1 = n;
-          }
-        } else {
-          int k = 0;
-          for (Eigen::MatrixXd n : temp2) {
-            switch (k) {
-              case 1:
-                parms = n;
-                break;
-              case 2:
-                fParms = n;
-                break;
-              default:
-                ret1 = n;
-                break;
-            }
-            k++;
-          }
-        }
-      } else {  // first optimization was the best
-
-        if (temp1.size() == 1) {  // there was an error in the optimization
-          error = true;
-          for (Eigen::MatrixXd n : temp1) {
-            ret1 = n;
-          }
-        } else {
-          int k = 0;
-          for (Eigen::MatrixXd n : temp1) {
-            switch (k) {
-              case 1:
-                parms = n;
-                break;
-              case 2:
-                fParms = n;
-                break;
-              default:
-                ret1 = n;
-                break;
-            }
-            k++;
-          }
-        }
-      }
-
-    } else {
-      if (temp1.size() == 1) {  // there was an error in the optimization
-        error = true;
-        for (Eigen::MatrixXd n : temp1) {
-          ret1 = n;
-        }
-      } else {
-        int k = 0;
-        for (Eigen::MatrixXd n : temp1) {
-          switch (k) {
-            case 1:
-              parms = n;
-              break;
-            case 2:
-              fParms = n;
-              break;
-            default:
-              ret1 = n;
-              break;
-          }
-          k++;
-        }
-      }
-    }
-
+    bool ok = solve_profile_step(parms, fParms, CBMD, robust, ret1);
     CLIKE = ret1(0, 0);
     PLIKE = CLIKE;
     CBMD *= 1 + BMDchange;
-    //	cout << "ARG:" << CBMD << endl;
-    if (error) {  // there was an error in the optimization we break
+    if (!ok) {
       break;
     } else {
       CL.push_back(ret1);
     }
-
     max_iters2++;
   }
 

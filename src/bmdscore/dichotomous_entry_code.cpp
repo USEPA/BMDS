@@ -206,53 +206,54 @@ void estimate_sm_mcmc(
     fixedV.push_back(0.0);
   }
 
+  const bool isExtra = (DA->BMD_type == 1);
   switch (DA->model) {
     case dich_model::d_hill:
       a = MCMC_bmd_analysis_DNC<dich_hillModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
 
       break;
     case dich_model::d_gamma:
       a = MCMC_bmd_analysis_DNC<dich_gammaModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
 
       break;
     case dich_model::d_logistic:
       a = MCMC_bmd_analysis_DNC<dich_logisticModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
       break;
     case dich_model::d_loglogistic:
       a = MCMC_bmd_analysis_DNC<dich_loglogisticModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
       break;
     case dich_model::d_logprobit:
       a = MCMC_bmd_analysis_DNC<dich_logProbitModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
       break;
     case dich_model::d_multistage:
 
       a = MCMC_bmd_analysis_DNC<dich_multistageNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
       break;
     case dich_model::d_probit:
       a = MCMC_bmd_analysis_DNC<dich_probitModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
       break;
     case dich_model::d_qlinear:
       a = MCMC_bmd_analysis_DNC<dich_qlinearModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
       break;
     case dich_model::d_weibull:
       a = MCMC_bmd_analysis_DNC<dich_weibullModelNC, IDPriorMCMC>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha, DA->samples
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha, DA->samples
       );
     default:
       break;
@@ -316,10 +317,11 @@ void estimate_sm_laplace(
   Eigen::MatrixXd cv_t;
   Eigen::MatrixXd pr;
 
+  const bool isExtra = (DA->BMD_type == 1);
   switch ((dich_model)DA->model) {
     case dich_model::d_hill:
       a = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha * 0.5, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha * 0.5, 0.02
       );
       Xd = X_gradient<dich_hillModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_hillModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -332,7 +334,7 @@ void estimate_sm_laplace(
     case dich_model::d_gamma:
 
       a = bmd_analysis_DNC<dich_gammaModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha * 0.5, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha * 0.5, 0.02
       );
       Xd = X_gradient<dich_gammaModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_gammaModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -344,7 +346,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_logistic:
       a = bmd_analysis_DNC<dich_logisticModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha * 0.5, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha * 0.5, 0.02
       );
       Xd = X_gradient<dich_logisticModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_logisticModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -355,7 +357,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_loglogistic:
       a = bmd_analysis_DNC<dich_loglogisticModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha * 0.5, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha * 0.5, 0.02
       );
       Xd = X_gradient<dich_loglogisticModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_loglogisticModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -367,7 +369,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_logprobit:
       a = bmd_analysis_DNC<dich_logProbitModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, DA->alpha * 0.5, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, DA->alpha * 0.5, 0.02
       );
       Xd = X_gradient<dich_logProbitModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_logProbitModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -379,7 +381,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_multistage:
       a = bmd_analysis_DNC<dich_multistageNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, 0.5 * DA->alpha, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, 0.5 * DA->alpha, 0.02
       );
 
       Xd = X_gradient<dich_multistageNC>(a.MAP_ESTIMATE, Y, D, DA->degree);
@@ -392,7 +394,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_probit:
       a = bmd_analysis_DNC<dich_probitModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, 0.5 * DA->alpha, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, 0.5 * DA->alpha, 0.02
       );
       Xd = X_gradient<dich_probitModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_probitModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -403,7 +405,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_qlinear:
       a = bmd_analysis_DNC<dich_qlinearModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, 0.5 * DA->alpha, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, 0.5 * DA->alpha, 0.02
       );
       Xd = X_gradient<dich_qlinearModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_qlinearModelNC>(a.MAP_ESTIMATE, Y, D);
@@ -414,7 +416,7 @@ void estimate_sm_laplace(
       break;
     case dich_model::d_weibull:
       a = bmd_analysis_DNC<dich_weibullModelNC, IDPrior>(
-          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, DA->BMD_type, 0.5 * DA->alpha, 0.02
+          Y, D, prior, fixedB, fixedV, DA->degree, DA->BMR, isExtra, 0.5 * DA->alpha, 0.02
       );
       Xd = X_gradient<dich_weibullModelNC>(a.MAP_ESTIMATE, Y, D);
       cv_t = X_cov<dich_weibullModelNC>(a.MAP_ESTIMATE, Y, D);

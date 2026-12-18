@@ -304,6 +304,8 @@ int run_all_unitTests() {
   // rg_dg_test();
   // bridge_sample_test();
   dicho_constraint_gradients_test();
+  dicho_constraint_gradients_test();
+  dicho_profile_bmdu_test();
 
   return 0;
 }
@@ -2574,5 +2576,80 @@ void dicho_constraint_gradients_test() {
     checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
       return model.BMR_CONSTRAINT(th, g, BMR, false);
     });
+  }
+}
+
+void dicho_profile_bmdu_test() {
+  auto run_dicho = [](int model, const std::vector<double> &doses, const std::vector<double> &Y,
+                      const std::vector<double> &n_group, const std::vector<double> &prior,
+                      int parms, int bmd_type, double bmr) {
+    python_dichotomous_analysis anal{};
+    anal.model = model;
+    anal.n = static_cast<int>(doses.size());
+    anal.Y = Y;
+    anal.doses = doses;
+    anal.n_group = n_group;
+    anal.prior = prior;
+    anal.BMD_type = bmd_type;
+    anal.BMR = bmr;
+    anal.alpha = 0.05;
+    anal.degree = 2;
+    anal.samples = 0;
+    anal.burnin = 0;
+    anal.parms = parms;
+    anal.prior_cols = 5;
+    anal.countAllParmsOnBoundary = false;
+
+    python_dichotomous_model_result res{};
+    res.model = anal.model;
+    res.nparms = anal.parms;
+    res.dist_numE = 200;
+    res.parms.assign(res.nparms, BMDS_MISSING);
+    res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+    res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
+
+    pythonBMDSDicho(&anal, &res);
+    return res;
+  };
+
+  // D1 (ddataset2): Log-Probit & Log-Logistic must follow migrating logit(g)
+  // along the upper profile walk instead of stalling at logit(g) = -18.
+  const std::vector<double> d1_doses{0, 50, 100, 150, 200};
+  const std::vector<double> d1_Y{0, 5, 30, 65, 90};
+  const std::vector<double> d1_n{100, 100, 100, 100, 100};
+  // Column-major 3x5 uniform priors: [type, p1, p2, lb, ub]
+  const std::vector<double> prior_3parm{0, 0, 0, 0, 0, 0, 0, 0, 0, -18, -18, 0.0001, 18, 18, 18};
+
+  // 1. Log-Probit (D1, Extra Risk, BMR = 0.10): BMDU ~ 78.8538 (previously 73.153)
+  {
+    auto res = run_dicho(dich_model::d_logprobit, d1_doses, d1_Y, d1_n, prior_3parm, 3, 1, 0.10);
+    expect_true(res.bmdsRes.validResult);
+    expect_true(essentiallyEqual(res.bmdsRes.BMD, 66.1448, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDL, 58.6806, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDU, 78.8538, 1e-3));
+  }
+
+  // 2. Log-Logistic (D1, Extra Risk, BMR = 0.10): BMDU ~ 77.6663 (previously 76.00)
+  {
+    auto res = run_dicho(dich_model::d_loglogistic, d1_doses, d1_Y, d1_n, prior_3parm, 3, 1, 0.10);
+    expect_true(res.bmdsRes.validResult);
+    expect_true(essentiallyEqual(res.bmdsRes.BMD, 68.1781, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDL, 59.7952, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDU, 77.6663, 1e-3));
+  }
+
+  // 3. Dichotomous Hill (high-background, Added Risk, BMR = 0.50):
+  // Upper profile likelihood saturates below critical threshold -> unbounded BMDU (-9999).
+  // Also verifies BMD_type = 2 (Added Risk) is not treated as Extra Risk.
+  {
+    const std::vector<double> hb_Y{44, 52, 70, 86, 95};
+    // Column-major 4x5 uniform priors for Dichotomous Hill (g, v, a, b)
+    const std::vector<double> prior_hill{0, 0, 0,   0,   0,   0,     0,  0,  0,  0,
+                                         0, 0, -18, -18, -18, 1e-08, 18, 18, 18, 18};
+    auto res = run_dicho(dich_model::d_hill, d1_doses, hb_Y, d1_n, prior_hill, 4, 2, 0.50);
+    expect_true(res.bmdsRes.validResult);
+    expect_true(essentiallyEqual(res.bmdsRes.BMD, 219.737, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDL, 150.328, 1e-3));
+    expect_true(res.bmdsRes.BMDU == BMDS_MISSING);
   }
 }
