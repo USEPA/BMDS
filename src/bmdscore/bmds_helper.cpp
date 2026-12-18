@@ -7301,11 +7301,18 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 
   struct nestedObjData objData;
   objData.model = pyAnal->model;
+  double betaShift = 0.0;
   double W = 0.0;
   Eigen::MatrixXd vcv(pyRes->nparms, pyRes->nparms);
   std::vector<std::vector<double>> vcv_tmp(pyRes->nparms, std::vector<double>(pyRes->nparms));
 
   if (pyAnal->model == nlogistic) {
+    // Fit log(dose / doseScale) with beta_internal = beta + rho * log(doseScale).
+    // Keep custom beta limits in the user's units: shifting them would couple them to rho.
+    const bool defaultBetaBounds =
+        pyAnal->prior[1] == -18.0 && pyAnal->prior[pyAnal->prior.size() / 2 + 1] == 18.0;
+    const double doseScale = defaultBetaBounds && xmax > 0.0 ? xmax : 1.0;
+
     //  compute initial estimates
     Eigen::Matrix2d tmpvcv = Eigen::Matrix2d::Zero();
     double ymin = 1.0;
@@ -7316,7 +7323,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     }
 
     for (int i = 0; i < ngrp; i++) {
-      x = tmpXi[i];
+      x = tmpXi[i] / doseScale;
       W = log((tmpYp[i] - ymin * (tmpYp[i] + tmpYn[i]) + 0.5) / (tmpYn[i] + 0.5));
       if (x <= CloseToZero) {
         x = Log_zero;
@@ -7372,6 +7379,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     // Pass 1: simple non-nested log-logistic model
     objData.Ls = Ls;
     objData.Xi = Xi;
+    for (double &dose : objData.Xi) dose /= doseScale;
     objData.Xg = Xg;
     objData.Yp = Yp;
     objData.Yn = Yn;
@@ -7495,9 +7503,17 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       pyRes->validResult = true;
       pyRes->bmdsRes.validResult = true;
     }
-    /// END NLOGIST_FIT
+    // Profile on the same scale as all three fit passes, including the candidate dose.
+    Nlogist_BMD(pyAnal, pyRes, smin, smax, sijfixed, xmax / doseScale, &objData);
+    pyRes->bmd *= doseScale;
+    pyRes->bmdsRes.BMD = pyRes->bmd;
+    if (pyRes->bmdsRes.BMDL != BMDS_MISSING) pyRes->bmdsRes.BMDL *= doseScale;
+    if (pyRes->bmdsRes.BMDU != BMDS_MISSING) pyRes->bmdsRes.BMDU *= doseScale;
 
-    // compute Hessian
+    // Compute the Hessian and predictions in the reported parameterization.
+    betaShift = pyRes->parms[4] * log(doseScale);
+    pyRes->parms[1] -= betaShift;
+    objData.Xi = Xi;
     Nlogist_vcv(pyRes->parms, pyRes->bmdsRes.bounded, &objData, vcv_tmp);
 
   } else if (pyAnal->model == nctr) {
@@ -7787,6 +7803,10 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     upperBound[i] = pyAnal->prior[nparm_prior + priorIdx];
   }
 
+  // Compare the reported beta to the fit limits at the fitted rho.
+  lowerBound[1] -= betaShift;
+  upperBound[1] -= betaShift;
+
   // TODO:  make sure this catches all parms in Spec vector
   // this sets bmdsRes.bounded
   checkForBoundedParms(
@@ -7949,14 +7969,9 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   // THIS SHOULD ALSO BE SAME FOR NCTR
   Nested_reduced(pyAnal->alpha, &objData, &pyRes->reduced);
 
-  // Compute BMD
-  // FORK HERE FOR NCTR_BMD
-  if (pyAnal->model == nlogistic) {
-    Nlogist_BMD(pyAnal, pyRes, smin, smax, sijfixed, xmax, &objData);
-  } else if (pyAnal->model == nctr) {
+  // NestedLogistic was profiled before restoring the original dose units.
+  if (pyAnal->model == nctr) {
     Nctr_BMD(pyAnal, pyRes, smin, smax, sijfixed, xmax, &objData);
-  } else {
-    std::cout << "Invalid nested dichotomous model choice" << std::endl;
   }
 
   Nested_SRoI(&objData, &pyRes->srData, pyRes->litter.SR, grpSize, pyRes->bmd);
@@ -9745,17 +9760,15 @@ void Nlogist_BMD(
     pint[2] = junk1 + smax * junk3;
   }
 
-  double sdif = smax - smin;
-
-  double spfixed = (smax - sijfixed) / sdif;
-  double snfixed = (sijfixed - smin) / sdif;
-
   if (riskType == 1) {
     // extra risk
     ck = -log((1 - BMR) / BMR);
   } else {
-    // added risk
-    if (Spec[0] == Spec[2]) {
+    // Use the same background parameterization as Nlogist_probs for a constant LSC.
+    const double sdif = smax - smin;
+    if (Spec[0] == Spec[2] && sdif > 0.0) {
+      const double spfixed = (smax - sijfixed) / sdif;
+      const double snfixed = (sijfixed - smin) / sdif;
       ck = -1.0 * log((1 - pint[0] * spfixed - pint[2] * snfixed) / BMR - 1);
     } else {
       ck = -1.0 * log((1 - pint[0] - pint[2] * sijfixed) / BMR - 1);

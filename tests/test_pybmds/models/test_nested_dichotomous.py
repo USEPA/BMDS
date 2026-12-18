@@ -9,10 +9,81 @@ from pybmds.constants import BMDS_BLANK_VALUE, PriorClass
 from pybmds.datasets import NestedDichotomousDataset
 from pybmds.models import nested_dichotomous
 from pybmds.plotting import nested_dichotomous as nested_plotting
-from pybmds.types.nested_dichotomous import IntralitterCorrelation, LitterSpecificCovariate
+from pybmds.types.nested_dichotomous import (
+    IntralitterCorrelation,
+    LitterSpecificCovariate,
+    RiskType,
+)
+
+
+def w4b_dataset(max_dose):
+    # W4b weak-response example
+    sizes = [10, 13, 9, 12, 11, 14, 8, 12, 10, 13, 9, 11, 12, 10, 14, 9, 13, 11]
+    return NestedDichotomousDataset(
+        doses=[0] * 6 + [max_dose / 5] * 6 + [max_dose] * 6,
+        litter_ns=sizes,
+        litter_covariates=sizes,
+        incidences=[0, 0, 1, 0, 0, 2, 1, 3, 0, 2, 4, 1, 2, 5, 1, 6, 3, 4],
+    )
 
 
 class TestNestedLogistic:
+    @pytest.mark.parametrize("risk", [RiskType.ExtraRisk, RiskType.AddedRisk])
+    def test_dose_units(self, risk):
+        settings = dict(bmr=0.1, bmr_type=risk, bootstrap_seed=1, bootstrap_iterations=10)
+        reference = nested_dichotomous.NestedLogistic(w4b_dataset(1), settings=settings).execute()
+        assert reference.has_completed
+        assert 0 < reference.bmdl < reference.bmd < reference.bmdu
+        for scale in (10, 100, 1000):
+            dataset = w4b_dataset(scale)
+            result = nested_dichotomous.NestedLogistic(dataset, settings=settings).execute()
+            assert result.has_completed
+            assert result.ll == pytest.approx(reference.ll)
+            assert result.aic == pytest.approx(reference.aic)
+            assert result.chi_squared == pytest.approx(reference.chi_squared)
+            assert result.bounded == reference.bounded
+            assert result.litter.estimated_probabilities == pytest.approx(
+                reference.litter.estimated_probabilities
+            )
+            assert result.litter.dose == pytest.approx(dataset.doses)
+            assert result.reduced.dose == pytest.approx([0, scale / 5, scale])
+            assert result.bmdl == pytest.approx(reference.bmdl * scale)
+            assert result.bmd == pytest.approx(reference.bmd * scale)
+            assert result.bmdu == pytest.approx(reference.bmdu * scale)
+            expected = reference.parameters.copy()
+            expected[1] -= expected[4] * np.log(scale)
+            assert result.parameters == pytest.approx(expected)
+
+    def test_dose_units_without_background_or_covariate(self):
+        settings = dict(
+            bmr=0.1,
+            estimate_background=False,
+            litter_specific_covariate=LitterSpecificCovariate.Unused,
+            intralitter_correlation=IntralitterCorrelation.Zero,
+            bootstrap_seed=1,
+            bootstrap_iterations=10,
+        )
+        # At zero background, added and extra risk define the same benchmark.
+        extra = nested_dichotomous.NestedLogistic(
+            w4b_dataset(1), settings=dict(settings, bmr_type=RiskType.ExtraRisk)
+        ).execute()
+        added = nested_dichotomous.NestedLogistic(
+            w4b_dataset(100), settings=dict(settings, bmr_type=RiskType.AddedRisk)
+        ).execute()
+        assert 0 < extra.bmdl < extra.bmd < extra.bmdu
+        assert [added.bmdl, added.bmd, added.bmdu] == pytest.approx(
+            [100 * extra.bmdl, 100 * extra.bmd, 100 * extra.bmdu]
+        )
+
+    def test_custom_beta_bounds_in_original_units(self):
+        model = nested_dichotomous.NestedLogistic(
+            w4b_dataset(100), settings=dict(bootstrap_seed=1, bootstrap_iterations=10)
+        )
+        model.settings.priors.update("b", initial_value=-4.5, min_value=-5, max_value=-4)
+        result = model.execute()
+        assert result.has_completed
+        assert -5 <= result.parameters[1] <= -4
+
     def test_param_names(self, nd_dataset, nd_dataset4):
         assert nd_dataset.num_dose_groups == 3
         assert nd_dataset4.num_dose_groups == 4
@@ -119,9 +190,13 @@ class TestNestedLogistic:
             penalized.results.parameters,
             unpenalized.results.parameters,
         )
-        assert np.isclose(
-            penalized.results.aic - 10,  # 5 parameters on boundary
-            unpenalized.results.aic,
+        # The four intralitter correlations are at zero. Other parameters can
+        # vary along the ridge because the litter covariate equals the dose.
+        assert unpenalized.results.parameters[5:] == pytest.approx([0.0] * 4, abs=1e-6)
+        assert all(unpenalized.results.bounded[5:])
+        assert penalized.results.bounded == unpenalized.results.bounded
+        assert penalized.results.aic - unpenalized.results.aic == pytest.approx(
+            2 * sum(unpenalized.results.bounded)
         )
 
 
