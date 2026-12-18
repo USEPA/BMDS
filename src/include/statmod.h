@@ -437,7 +437,7 @@ std::vector<double> startValue_F(
   // the fittest to procrate
   std::vector<double>::iterator it_l = llist.begin();
   std::vector<Eigen::MatrixXd>::iterator it_pop = population.begin();
-  int tmp = std::min<int>(population.size(), 175);
+  int tmp = (std::min)<int>(population.size(), 175);
   std::advance(it_l, tmp);
   std::advance(it_pop, tmp);
   llist.erase(it_l, llist.end());
