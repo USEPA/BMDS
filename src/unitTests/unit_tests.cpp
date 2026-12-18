@@ -122,9 +122,7 @@ void added_risk_bounds_test() {
 
 template <class Prior>
 void prior_validation_test() {
-  const Eigen::MatrixXd valid{
-      {iid_mle, 0, 0, 0, 0}, {iid_lognormal, -2, 1, 0, 1}, {5, 3, 0, 2, 0}
-  };
+  const Eigen::MatrixXd valid{{iid_mle, 0, 0, 0, 0}, {iid_lognormal, -2, 1, 0, 1}, {5, 3, 0, 2, 0}};
   Prior prior(valid);
   auto reject = [&](const Eigen::MatrixXd &invalid) {
     try {
@@ -234,7 +232,9 @@ void loud_lognormal_prior_test() {
   prior(0, 3) = 0;
   prior(0, 4) = 1;
   check(1, true);
-  expect_true(std::abs(prior_v(prior, theta) - std::log(2 * gsl_ran_lognormal_pdf(1, 0, 1))) < 1e-12);
+  expect_true(
+      std::abs(prior_v(prior, theta) - std::log(2 * gsl_ran_lognormal_pdf(1, 0, 1))) < 1e-12
+  );
 }
 
 void efsa_lognormal_sd_test() {
@@ -246,16 +246,17 @@ void efsa_lognormal_sd_test() {
     parms << 10.0, 1.0, c, 1.0, std::log(sigma * sigma);
     for (double bmr : {1.0, 2.0}) {
       auto check = [&](cont_model model, auto curve) {
-        const double dose = calcLoudBMD(
-            model, parms, CONTINUOUS_BMD_STD_DEV, bmr, true, false, increasing, 0.05
-        );
+        const double dose =
+            calcLoudBMD(model, parms, CONTINUOUS_BMD_STD_DEV, bmr, true, false, increasing, 0.05);
         expect_true(std::isfinite(dose) && dose > 0.0);
         const double ratio = 1.0 + (c - 1.0) * curve(dose);
         expect_true(std::abs(std::log(ratio) / sigma - (increasing ? bmr : -bmr)) < 1e-8);
       };
       check(l_hill_efsa, [](double x) { return x / (1.0 + x); });
       check(l_invexp_efsa, [](double x) { return std::exp(-1.0 / x); });
-      check(l_lognormal_efsa, [](double x) { return 0.5 * std::erfc(-std::log(x) / std::sqrt(2.0)); });
+      check(l_lognormal_efsa, [](double x) {
+        return 0.5 * std::erfc(-std::log(x) / std::sqrt(2.0));
+      });
       check(l_gamma_efsa, [](double x) { return 1.0 - std::exp(-x); });
       check(l_lms_efsa, [](double x) { return 1.0 - std::exp(-x - x * x); });
     }

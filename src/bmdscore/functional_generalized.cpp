@@ -1292,8 +1292,8 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
 }
 
 bool inLoudLognormalSupport(double value, const Eigen::MatrixXd& prior, int i) {
-  return prior.cols() >= 5 && std::isfinite(value) && value > 0.0 &&
-         value >= prior(i, 3) && value <= prior(i, 4);
+  return prior.cols() >= 5 && std::isfinite(value) && value > 0.0 && value >= prior(i, 3) &&
+         value <= prior(i, 4);
 }
 
 double neg_log_prior_cpp3(const Eigen::VectorXd& theta, const Eigen::MatrixXd& prior_spec) {

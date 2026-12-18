@@ -5339,7 +5339,6 @@ void fit_clms_efsa(
   loudOut->parms = parms;
 };
 
-
 static double efsaSdChange(
     const Eigen::VectorXd &parms, double bmr, bool constVar, bool isNormal, double dir
 ) {
@@ -5372,8 +5371,7 @@ double calcBMD_hill_efsa(
       break;
     case CONTINUOUS_BMD_STD_DEV: {
       const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
-      bmd =
-          pow(-1 * (-1 * dir * c * m0 + dir * m0 + change) / (pow(b, d) * change), -1.0 / d);
+      bmd = pow(-1 * (-1 * dir * c * m0 + dir * m0 + change) / (pow(b, d) * change), -1.0 / d);
       break;
     }
     case CONTINUOUS_BMD_POINT:
@@ -5515,12 +5513,11 @@ double calcBMD_lms_efsa(
       break;
     case CONTINUOUS_BMD_STD_DEV: {
       const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
-      bmd =
-          (-b + sqrt(
-                    pow(b, 2) +
-                    4 * d * log((dir * m0 - dir * m0 * c) / (-dir * m0 * c + dir * m0 + change))
-                )) /
-          (2 * d);
+      bmd = (-b + sqrt(
+                      pow(b, 2) +
+                      4 * d * log((dir * m0 - dir * m0 * c) / (-dir * m0 * c + dir * m0 + change))
+                  )) /
+            (2 * d);
       break;
     }
     case CONTINUOUS_BMD_POINT:
