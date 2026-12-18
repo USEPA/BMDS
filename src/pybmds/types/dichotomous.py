@@ -35,7 +35,7 @@ def _display_loud_loglikelihood(value):
         value = float(value)
         if value == constants.BMDS_BLANK_VALUE or not np.isfinite(value):
             return "-"
-        return ff(-abs(value))
+        return ff(value)
     return value
 
 

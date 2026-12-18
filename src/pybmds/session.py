@@ -519,6 +519,9 @@ class Session:
         else:
             raise ValueError(f"Model averaging not supported for dtype: {self.dataset.dtype}")
 
+        if len({(m.settings.bmr_type, m.settings.bmr) for m in ma_models}) > 1:
+            raise ValueError("Model averaging requires the same BMR type and value for all models.")
+
         self.model_average = instance
 
     def execute(self):

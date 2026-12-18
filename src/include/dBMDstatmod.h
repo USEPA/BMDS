@@ -693,8 +693,6 @@ std::list<Eigen::MatrixXd> fit_profileLogic(
     oR = findMAX<LL, PR>(M, start, isExtra, BMD, BMR, iter, algorithm);
 
   } catch (nlopt::roundoff_limited &exec) {
-    // TODO check to see if their is a roundoff limitation we
-    //  mark the failure and set the maximum function value to infinity.
     result(0, 0) = DBL_MAX;
     result(1, 0) = BMD;
     result(2, 0) = NLOPT_ROUNDOFF_LIMITED;

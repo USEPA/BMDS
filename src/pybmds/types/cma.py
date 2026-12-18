@@ -10,6 +10,7 @@ from ..models.continuous import BmdModelContinuous
 from .common import (
     clean_array,
     inspect_cpp_obj,
+    loud_loglikelihood,
     valid_bmdscore_draw_mask,
     valid_bmdscore_draw_rows,
     valid_bmdscore_draws,
@@ -294,7 +295,8 @@ class ContinuousModelAverageResult(ModelAverageResult):
             lr = cls._combined_loud_result(m)
             model_p_values.append(float(getattr(lr, "pval", constants.BMDS_BLANK_VALUE)))
             model_waics.append(float(getattr(lr, "waic", constants.BMDS_BLANK_VALUE)))
-            model_loglikelihoods.append(float(getattr(lr, "ll", constants.BMDS_BLANK_VALUE)))
+            nll = float(getattr(lr, "ll", constants.BMDS_BLANK_VALUE))
+            model_loglikelihoods.append(loud_loglikelihood(nll))
             bmd_draws, parm_draws = cls._loud_draws(lr, n_chains)
             bmd_draws, parm_draws = cls._apply_paired_valid_draw_mask(bmd_draws, parm_draws)
             model_bmd.append(bmd_draws)

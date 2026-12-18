@@ -11,6 +11,7 @@ from ..models.dichotomous import BmdModelDichotomous
 from .common import (
     clean_array,
     inspect_cpp_obj,
+    loud_loglikelihood,
     valid_bmdscore_draw_mask,
     valid_bmdscore_draw_rows,
     valid_bmdscore_draws,
@@ -330,7 +331,8 @@ class DichotomousModelAverageResult(ModelAverageResult):
                 model_waics.append(float(getattr(loud, "waic", BMDS_BLANK_VALUE)))
                 if weight_option in (2, 3):
                     model_int_factors.append(float(getattr(loud, "int_factor", BMDS_BLANK_VALUE)))
-                model_loglikelihoods.append(float(getattr(loud, "ll", BMDS_BLANK_VALUE)))
+                nll = float(getattr(loud, "ll", BMDS_BLANK_VALUE))
+                model_loglikelihoods.append(loud_loglikelihood(nll))
                 bmd_draws, parm_draws = cls._loud_draws(loud, n_chains)
                 bmd_draws, parm_draws = cls._apply_paired_valid_draw_mask(bmd_draws, parm_draws)
                 model_bmd.append(bmd_draws)

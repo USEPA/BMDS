@@ -1291,6 +1291,11 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
   return returnSamples;
 }
 
+bool inLoudLognormalSupport(double value, const Eigen::MatrixXd& prior, int i) {
+  return prior.cols() >= 5 && std::isfinite(value) && value > 0.0 &&
+         value >= prior(i, 3) && value <= prior(i, 4);
+}
+
 double neg_log_prior_cpp3(const Eigen::VectorXd& theta, const Eigen::MatrixXd& prior_spec) {
   double returnV = 0;
   double mean = 0;
@@ -1310,7 +1315,8 @@ double neg_log_prior_cpp3(const Eigen::VectorXd& theta, const Eigen::MatrixXd& p
         break;
       case 2:
 
-        if (theta[i] <= 0 || theta[i] > 20) {
+        // The truncation constant cancels in slice sampling.
+        if (!inLoudLognormalSupport(theta[i], prior_spec, i)) {
           returnV += -std::numeric_limits<double>::infinity();
         } else {
           mean = (log(theta[i]) - prior_spec(i, 1));
@@ -1692,8 +1698,7 @@ double full_postt(
 /// @param Y Counts vector
 /// @param initial_val Initialization vector for the MCMC (starting point)
 /// @param cov Covariance matrix for proposal
-/// @param priorr Matrix of prior distributions (follows ToxicR formatting but ignoring bounds for
-/// now)
+/// @param priorr Matrix of prior distributions with bounds for lognormal priors.
 /// @param model_typ Integer corresponding to model type
 /// @param burnin_samples Number of samples per warm-up round
 /// @param keep_samples Number of MCMC samples to keep
@@ -1751,9 +1756,23 @@ Eigen::MatrixXd run_latentslice_functional_general(
     logli = ll_binomial;
   }
 
+  // A custom lognormal interval may exclude the model's default starting value.
+  Eigen::VectorXd start = initial_val;
+  if (pri_typ != 55) {
+    for (int i = 0; i < priorr.rows(); ++i) {
+      if (priorr(i, 0) != 2) continue;
+      if (priorr.cols() < 5 || !(priorr(i, 4) > 0 && priorr(i, 4) > priorr(i, 3))) {
+        throw std::invalid_argument("Invalid LOUD lognormal prior bounds");
+      }
+      if (!inLoudLognormalSupport(start(i), priorr, i)) {
+        const double lower = priorr(i, 3) > 0 ? priorr(i, 3) : 0.0;
+        start(i) = lower + 0.5 * (priorr(i, 4) - lower);
+      }
+    }
+  }
   // initial run
   Eigen::MatrixXd init_samps = initial_slice_sampler_cpp3(
-      Y, initial_val, postt, priorr, cov, X, burnin_samples, LAM, logli, priii, nonlinn, seed
+      Y, start, postt, priorr, cov, X, burnin_samples, LAM, logli, priii, nonlinn, seed
   );
   Eigen::MatrixXd beta_return;
   Eigen::MatrixXd knot_return;

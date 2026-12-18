@@ -54,6 +54,13 @@ def clean_array(arr: np.ndarray) -> np.ndarray:
     )
 
 
+def loud_loglikelihood(value: float) -> float:
+    """Convert the native LOUD negative log-likelihood for reporting."""
+    if value == BMDS_BLANK_VALUE or not np.isfinite(value):
+        return BMDS_BLANK_VALUE
+    return -value
+
+
 def valid_bmdscore_draw_mask(arr: np.ndarray) -> np.ndarray:
     arr = np.asarray(arr, dtype=float)
     return np.isfinite(arr) & (arr != BMDS_BLANK_VALUE)

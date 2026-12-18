@@ -290,6 +290,22 @@ class TestSession:
             with pytest.raises(ValueError, match=message):
                 average.structs.execute()
 
+    @pytest.mark.parametrize("mixed_type", [False, True])
+    def test_ma_rejects_mixed_bmrs(self, cdataset3, ddataset2, mixed_type):
+        for dataset, first, second, risk in (
+            (cdataset3, Models.Power, Models.Hill, pybmds.ContinuousRiskType.RelativeDeviation),
+            (ddataset2, Models.Logistic, Models.Probit, pybmds.DichotomousRiskType.AddedRisk),
+        ):
+            session = pybmds.Session(dataset=dataset)
+            settings = {"priors": PriorClass.bayesian_loud, "bmr": 0.1}
+            session.add_model(first, settings)
+            override = {"bmr_type": risk} if mixed_type else {"bmr": 0.3}
+            session.add_model(second, {**settings, **override})
+
+            with pytest.raises(ValueError, match="same BMR type and value"):
+                session.add_model_averaging()
+            assert session.model_average is None
+
     def test_dichotomous_ma_rejects_mixed_priors(self, ddataset2):
         session = pybmds.Session(dataset=ddataset2)
         session.add_model(Models.Logistic, {"priors": PriorClass.bayesian})

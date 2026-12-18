@@ -472,7 +472,6 @@ double zeroin(
 /* Parms     vector of parameters to pass to f */
 /* tol       Acceptable tolerance for the root */
 /* gtol      tolerance to pass to f */
-// TODO: clean up comments after debugging is complete
 {
   double a, b, c; /* Abscissae, descr. see above	*/
   double fa;      /* f(a)				*/
@@ -696,7 +695,6 @@ double getclmt(
 /*****************************************************************
  * multitumorCLs -- returns the lower & upper confidence limits (BMDL & BMDU).
  *****************************************************************/
-// TODO: combine with BMDU_combofunc
 void multitumorCLs(
     struct python_multitumor_analysis *pyAnal, struct python_multitumor_result *pyRes, double Dose,
     double D, double LR, double gtol, int *is_zero
@@ -3447,8 +3445,6 @@ void bridge_sample(
     waic = lppd - p_waic;
   }
 
-  // TODO possible check for NaNs in isNegative
-
   // int_factor calculation
   double int_factor = BMDS_MISSING;
   if (loudIn->weightOption != 1) {
@@ -3487,6 +3483,10 @@ void bridge_sample(
     for (int i = 0; i < g_estimate.rows(); i++) {
       Eigen::VectorXd row = g_estimate.row(i);
       double post_B = prior_v(priorr, row);
+      if (post_B == -std::numeric_limits<double>::infinity()) {
+        post_g(i) = post_B;
+        continue;
+      }
       Eigen::VectorXd mu_g = model_fun(row, loudIn->doses);
       Ag = loud_likelihood(loudIn->Y, row, mu_g, loudIn->dist, loudIn->datatype);
       post_g(i) = Ag.sum();
@@ -3530,10 +3530,20 @@ double prior_v(Eigen::MatrixXd &priorr, Eigen::VectorXd &row) {
       // dnorm(R(i), priorr(i,1), priorr(i,2), log=TRUE)
       retV(i) = log(gsl_ran_gaussian_pdf(row(i) - priorr(i, 1), priorr(i, 2)));
     } else if (priorr(i, 0) == 2) {
-      // tested
-      // dlnorm(R(i), priorr(i,1), priorr(i,2), log=TRUE)
-      double zeta = priorr(i, 1);  // log(priorr(i,1)) - 0.5 * pow(priorr(i,2),2);
-      retV(i) = log(gsl_ran_lognormal_pdf(row(i), zeta, priorr(i, 2)));
+      if (!inLoudLognormalSupport(row(i), priorr, i)) {
+        return -std::numeric_limits<double>::infinity();
+      }
+      // Bridge evidence needs the probability mass inside the truncation interval.
+      const double mu = priorr(i, 1);
+      const double sd = priorr(i, 2);
+      const double lower = priorr(i, 3) > 0 ? priorr(i, 3) : 0.0;
+      const double upper = priorr(i, 4);
+      const double mass =
+          lower > 0 && log(lower) > mu
+              ? gsl_cdf_lognormal_Q(lower, mu, sd) - gsl_cdf_lognormal_Q(upper, mu, sd)
+              : gsl_cdf_lognormal_P(upper, mu, sd) - gsl_cdf_lognormal_P(lower, mu, sd);
+      if (!(mass > 0)) return std::numeric_limits<double>::quiet_NaN();
+      retV(i) = log(gsl_ran_lognormal_pdf(row(i), mu, sd)) - log(mass);
     } else if (priorr(i, 0) == 3) {
       // dbeta(R(i), priorr(i,1), priorr(i,2), log=TRUE)
       retV(i) = log(gsl_ran_beta_pdf(row(i), priorr(i, 1), priorr(i, 2)));
@@ -4822,12 +4832,13 @@ void fit_cexp3(const struct fitInput *loudIn, struct fitResult *loudOut, const E
   Eigen::MatrixXd parms;
   bool isIncreasing = true;
   if (loudIn->sign < 0) isIncreasing = false;
+  const int adverseR = isIncreasing ? NORMAL_EXP3_UP : NORMAL_EXP3_DOWN;
   if (bConstVar) {
     // CV
     Eigen::MatrixXd theta = Eigen::MatrixXd::Zero(5, 1);
     parms.resize(R.rows(), 4);
     if (loudIn->dist == distribution::log_normal) {
-      lognormalEXPONENTIAL_BMD_NC model(loudIn->Y, loudIn->doses, suff_stat, bConstVar, 3);
+      lognormalEXPONENTIAL_BMD_NC model(loudIn->Y, loudIn->doses, suff_stat, bConstVar, adverseR);
       for (int i = 0; i < R.rows(); ++i) {
         theta(0, 0) = exp(R(i, 0));                                                  // m0
         theta(1, 0) = pow(fabs(log(exp(R(i, 1)) / exp(R(i, 0)))), (1.0 / R(i, 2)));  // b to beta
@@ -4840,7 +4851,7 @@ void fit_cexp3(const struct fitInput *loudIn, struct fitResult *loudOut, const E
       }
 
     } else {
-      normalEXPONENTIAL_BMD_NC model(loudIn->Y, loudIn->doses, suff_stat, bConstVar, 3);
+      normalEXPONENTIAL_BMD_NC model(loudIn->Y, loudIn->doses, suff_stat, bConstVar, adverseR);
       for (int i = 0; i < R.rows(); ++i) {
         theta(0, 0) = R(i, 0);                                                  // m0
         theta(1, 0) = pow(loudIn->sign * log(R(i, 1) / R(i, 0)), 1 / R(i, 2));  // b to beta
@@ -4854,7 +4865,7 @@ void fit_cexp3(const struct fitInput *loudIn, struct fitResult *loudOut, const E
     }
   } else {
     // NCV
-    normalEXPONENTIAL_BMD_NC model(loudIn->Y, loudIn->doses, suff_stat, bConstVar, 3);
+    normalEXPONENTIAL_BMD_NC model(loudIn->Y, loudIn->doses, suff_stat, bConstVar, adverseR);
     Eigen::MatrixXd theta = Eigen::MatrixXd::Zero(6, 1);
     parms.resize(R.rows(), 5);
     for (int i = 0; i < R.rows(); ++i) {
@@ -5329,6 +5340,20 @@ void fit_clms_efsa(
   loudOut->parms = parms;
 };
 
+
+static double efsaSdChange(
+    const Eigen::VectorXd &parms, double bmr, bool constVar, bool isNormal, double dir
+) {
+  if (!constVar) {
+    return bmr * std::sqrt(std::exp(parms(5)) * std::pow(parms(0), parms(4)));
+  }
+  if (isNormal) return bmr * std::sqrt(parms(4));
+
+  // A lognormal SD change is measured on the log-median scale.
+  const double logScaleSd = std::exp(0.5 * parms(4));
+  return parms(0) * std::abs(std::expm1(dir * bmr * logScaleSd));
+}
+
 double calcBMD_hill_efsa(
     cont_model model, Eigen::VectorXd parms, contbmd BMDtype, double bmr, bool constVar,
     bool isNormal, bool isIncreasing, double tailProb
@@ -5337,24 +5362,7 @@ double calcBMD_hill_efsa(
   double b = parms(1);
   double c = parms(2);
   double d = parms(3);
-  double alpha;
-  double rho;
-  double var;
-  double dir = 1.0;
-  if (!isIncreasing) dir = -1.0;
-  if (constVar) {
-    alpha = parms(4);
-    if (isNormal) {
-      var = sqrt(alpha);
-    } else {
-      alpha = exp(alpha);  // convert log-alpha to alpha
-      var = sqrt((exp(alpha) - 1.0) * exp(2.0 * log(m0) + alpha));
-    }
-  } else {
-    rho = parms(4);
-    alpha = parms(5);
-    var = sqrt(exp(alpha) * pow(m0, rho));
-  }
+  const double dir = isIncreasing ? 1.0 : -1.0;
   double bmd = BMDS_MISSING;
 
   switch (BMDtype) {
@@ -5363,10 +5371,12 @@ double calcBMD_hill_efsa(
     case CONTINUOUS_BMD_REL_DEV:
       bmd = pow(-1 * (-1 * c * dir + bmr + dir) / (pow(b, d) * bmr), -1.0 / d);
       break;
-    case CONTINUOUS_BMD_STD_DEV:
+    case CONTINUOUS_BMD_STD_DEV: {
+      const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
       bmd =
-          pow(-1 * (-1 * dir * c * m0 + dir * m0 + var * bmr) / (pow(b, d) * var * bmr), -1.0 / d);
+          pow(-1 * (-1 * dir * c * m0 + dir * m0 + change) / (pow(b, d) * change), -1.0 / d);
       break;
+    }
     case CONTINUOUS_BMD_POINT:
       break;
     case CONTINUOUS_BMD_EXTRA:
@@ -5388,24 +5398,7 @@ double calcBMD_invexp_efsa(
   double b = parms(1);
   double c = parms(2);
   double d = parms(3);
-  double alpha;
-  double rho;
-  double var;
-  double dir = 1.0;
-  if (!isIncreasing) dir = -1.0;
-  if (constVar) {
-    alpha = parms(4);
-    if (isNormal) {
-      var = sqrt(alpha);
-    } else {
-      alpha = exp(alpha);  // convert log-alpha to alpha
-      var = sqrt((exp(alpha) - 1.0) * exp(2.0 * log(m0) + alpha));
-    }
-  } else {
-    rho = parms(4);
-    alpha = parms(5);
-    var = sqrt(exp(alpha) * pow(m0, rho));
-  }
+  const double dir = isIncreasing ? 1.0 : -1.0;
   double bmd = BMDS_MISSING;
 
   switch (BMDtype) {
@@ -5414,9 +5407,11 @@ double calcBMD_invexp_efsa(
     case CONTINUOUS_BMD_REL_DEV:
       bmd = pow(b / log(dir * (c / bmr) - dir * (1.0 / bmr)), 1.0 / d);
       break;
-    case CONTINUOUS_BMD_STD_DEV:
-      bmd = pow(b / log(dir * (m0 * c / (var * bmr)) - dir * (m0 / (var * bmr))), 1.0 / d);
+    case CONTINUOUS_BMD_STD_DEV: {
+      const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
+      bmd = pow(b / log(dir * (m0 * c / change) - dir * (m0 / change)), 1.0 / d);
       break;
+    }
     case CONTINUOUS_BMD_POINT:
       break;
     case CONTINUOUS_BMD_EXTRA:
@@ -5438,24 +5433,7 @@ double calcBMD_log_efsa(
   double b = parms(1);
   double c = parms(2);
   double d = parms(3);
-  double alpha;
-  double rho;
-  double var;
-  double dir = 1.0;
-  if (!isIncreasing) dir = -1.0;
-  if (constVar) {
-    alpha = parms(4);
-    if (isNormal) {
-      var = sqrt(alpha);
-    } else {
-      alpha = exp(alpha);  // convert log-alpha to alpha
-      var = sqrt((exp(alpha) - 1) * exp(2 * log(m0) + alpha));
-    }
-  } else {
-    rho = parms(4);
-    alpha = parms(5);
-    var = sqrt(exp(alpha) * pow(m0, rho));
-  }
+  const double dir = isIncreasing ? 1.0 : -1.0;
   double bmd = BMDS_MISSING;
 
   switch (BMDtype) {
@@ -5464,11 +5442,11 @@ double calcBMD_log_efsa(
     case CONTINUOUS_BMD_REL_DEV:
       bmd = exp((gsl_cdf_gaussian_Pinv(dir * bmr / (c - 1), 1.0) - log(b)) / d);
       break;
-    case CONTINUOUS_BMD_STD_DEV:
-      bmd =
-          exp((gsl_cdf_gaussian_Pinv((((dir * bmr * var + m0) / m0) - 1) / (c - 1), 1.0) - log(b)) /
-              d);
+    case CONTINUOUS_BMD_STD_DEV: {
+      const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
+      bmd = exp((gsl_cdf_gaussian_Pinv(dir * change / (m0 * (c - 1)), 1.0) - log(b)) / d);
       break;
+    }
     case CONTINUOUS_BMD_POINT:
       break;
     case CONTINUOUS_BMD_EXTRA:
@@ -5491,24 +5469,7 @@ double calcBMD_gamma_efsa(
   double b = parms(1);
   double c = parms(2);
   double d = parms(3);
-  double alpha;
-  double rho;
-  double var;
-  double dir = 1.0;
-  if (!isIncreasing) dir = -1.0;
-  if (constVar) {
-    alpha = parms(4);
-    if (isNormal) {
-      var = sqrt(alpha);
-    } else {
-      alpha = exp(alpha);  // convert log-alpha to alpha
-      var = sqrt((exp(alpha) - 1) * exp(2 * log(m0) + alpha));
-    }
-  } else {
-    rho = parms(4);
-    alpha = parms(5);
-    var = sqrt(exp(alpha) * pow(m0, rho));
-  }
+  const double dir = isIncreasing ? 1.0 : -1.0;
   double bmd = BMDS_MISSING;
 
   switch (BMDtype) {
@@ -5517,9 +5478,11 @@ double calcBMD_gamma_efsa(
     case CONTINUOUS_BMD_REL_DEV:
       bmd = safe_gamma_pinv(dir * bmr / (c - 1), d, 1.0) / b;
       break;
-    case CONTINUOUS_BMD_STD_DEV:
-      bmd = safe_gamma_pinv((((dir * bmr * var + m0) / m0) - 1) / (c - 1), d, 1.0) / b;
+    case CONTINUOUS_BMD_STD_DEV: {
+      const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
+      bmd = safe_gamma_pinv(dir * change / (m0 * (c - 1)), d, 1.0) / b;
       break;
+    }
     case CONTINUOUS_BMD_POINT:
       break;
     case CONTINUOUS_BMD_EXTRA:
@@ -5542,24 +5505,7 @@ double calcBMD_lms_efsa(
   double b = parms(1);
   double c = parms(2);
   double d = parms(3);
-  double alpha;
-  double rho;
-  double var;
-  double dir = 1.0;
-  if (!isIncreasing) dir = -1.0;
-  if (constVar) {
-    alpha = parms(4);
-    if (isNormal) {
-      var = sqrt(alpha);
-    } else {
-      alpha = exp(alpha);  // convert log-alpha to alpha
-      var = sqrt((exp(alpha) - 1) * exp(2 * log(m0) + alpha));
-    }
-  } else {
-    rho = parms(4);
-    alpha = parms(5);
-    var = sqrt(exp(alpha) * pow(m0, rho));
-  }
+  const double dir = isIncreasing ? 1.0 : -1.0;
   double bmd = BMDS_MISSING;
 
   switch (BMDtype) {
@@ -5568,14 +5514,16 @@ double calcBMD_lms_efsa(
     case CONTINUOUS_BMD_REL_DEV:
       bmd = (-b + sqrt(pow(b, 2) + 4 * d * log((c - 1) / (c - dir * bmr - 1)))) / (2 * d);
       break;
-    case CONTINUOUS_BMD_STD_DEV:
+    case CONTINUOUS_BMD_STD_DEV: {
+      const double change = efsaSdChange(parms, bmr, constVar, isNormal, dir);
       bmd =
           (-b + sqrt(
                     pow(b, 2) +
-                    4 * d * log((dir * m0 - dir * m0 * c) / (-dir * m0 * c + dir * m0 + bmr * var))
+                    4 * d * log((dir * m0 - dir * m0 * c) / (-dir * m0 * c + dir * m0 + change))
                 )) /
           (2 * d);
       break;
+    }
     case CONTINUOUS_BMD_POINT:
       break;
     case CONTINUOUS_BMD_EXTRA:
@@ -5962,8 +5910,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
       anal.doses[j] = D(j);
     }
 
-    // set res.parms to col means for individual model parms
-    // TODO check to make sure we should use mean instead of median
     Eigen::VectorXd retParms = colwise_valid_row_median(combLoudRes->parms);
 
     // need to rescale for BMDS form
@@ -6633,11 +6579,10 @@ void BMDS_ENTRY_API __stdcall pythonBMDSLoud(
 
     Eigen::MatrixXd &priorr = expandedPriors[i];
     loudIn.priorr = priorr;
-    // isNegative is repeated also
-    std::vector<bool> isNegative(priorr.rows());
-    for (int i = 0; i < isNegative.size(); i++) {
-      isNegative[i] = false;
-    }
+    // Keep both endpoint means on their sampled scale, including signed log means.
+    std::vector<bool> isNegative(priorr.rows(), false);
+    isNegative[0] = true;
+    isNegative[1] = true;
 
     int S = combLoudRes->R.rows();
     int N = loudIn.Y.rows();
@@ -7807,14 +7752,11 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   lowerBound[1] -= betaShift;
   upperBound[1] -= betaShift;
 
-  // TODO:  make sure this catches all parms in Spec vector
-  // this sets bmdsRes.bounded
   checkForBoundedParms(
       pyRes->nparms, &pyRes->parms[0], &lowerBound[0], &upperBound[0], &pyRes->bmdsRes
   );
 
   int numBounded = 0;
-  // this now counts bmdsRes.bounded
   for (int i = 0; i < pyRes->nparms; i++) {
     if (Spec[i]) {
       pyRes->bmdsRes.bounded[i] = true;
@@ -10079,7 +10021,6 @@ double zeroin_nested(
 /* Parms     vector of parameters to pass to f */
 /* tol       Acceptable tolerance for the root */
 /* gtol      tolerance to pass to f */
-// TODO: clean up comments after debugging is complete
 {
   double a, b, c; /* Abscissae, descr. see above	*/
   double fa;      /* f(a)				*/
@@ -10219,8 +10160,8 @@ std::vector<std::vector<double>> createDefaultPriors(struct python_continuousMA_
   std::vector<double> rowB = {5, N1 - 1.0, mean1, sqrt(s1sq / (N1 - 1)), 1};
   std::vector<double> rowAlog = {5, N0 - 1.0, logmean0, sqrt(ssq_log01 / (N0 - 1)), 1};
   std::vector<double> rowBlog = {5, N1 - 1.0, logmean1, sqrt(ssq_log01 / (N1 - 1)), 1};
-  std::vector<double> rowC1 = {2, log(1.6), 0.421, BMDS_MISSING, 1};
-  std::vector<double> rowC2 = {2, 0, 2, BMDS_MISSING, 1};
+  std::vector<double> rowC1 = {2, log(1.6), 0.421, 0, 18};
+  std::vector<double> rowC2 = {2, 0, 2, 0, 18};
   std::vector<double> rowD1 = {4, (N - 1) / 2.0, N * ssq01 / 2.0, BMDS_MISSING, 1};
   std::vector<double> rowD2 = {4, (N0 - 1) / 2.0, N0 * s0sq / 2.0, BMDS_MISSING, 1};
   std::vector<double> rowD3 = {4, (N1 - 1) / 2.0, N1 * s1sq / 2.0, BMDS_MISSING, 1};
@@ -10232,6 +10173,9 @@ std::vector<std::vector<double>> createDefaultPriors(struct python_continuousMA_
     std::vector<std::vector<double>> tmpPrior;
     int model = pyMA->models[i];
     int dist = pyMA->loud_dist_type[i];
+    // Match the Laplace bounds for shared parameters across all response distributions.
+    rowC1[4] = model == cont_model::power ? 40 : (model == cont_model::exp_3 ? 20 : 18);
+    rowC2[4] = model == cont_model::exp_5 ? 100 : 18;
     if (dist == distribution::log_normal) {
       tmpPrior.push_back(rowAlog);
       tmpPrior.push_back(rowBlog);
@@ -10389,8 +10333,10 @@ std::vector<std::vector<double>> createDefaultDichoPriors(struct python_dichotom
   std::vector<double> rowB = {4, 1.5, 1.0, BMDS_MISSING, 1};
   std::vector<double> rowC = {4, 2.5, 1.0, BMDS_MISSING, 1};
   std::vector<double> rowD = {3, 1, 1, BMDS_MISSING, 1};
-  std::vector<double> rowE1 = {2, log(2.0), 0.5, BMDS_MISSING, 1};
-  std::vector<double> rowE2 = {2, log(2.0), sqrt(0.18), BMDS_MISSING, 1};
+  std::vector<double> rowE1 = {2, log(2.0), 0.5, 0, 20};
+  // The fourth LOUD parameter is the shape (Laplace a) in both models.
+  std::vector<double> gammaShape = {2, log(2.0), sqrt(0.18), 0.2, 20};
+  std::vector<double> weibullShape = {2, log(2.0), sqrt(0.18), 0, 40};
   std::vector<double> rowF = {3, 0.5, 0.5, BMDS_MISSING, 1};
   std::vector<double> rowG = {1, 0, 0.5, BMDS_MISSING, 1};
 
@@ -10405,13 +10351,14 @@ std::vector<std::vector<double>> createDefaultDichoPriors(struct python_dichotom
         tmpPrior.push_back(rowF);
         tmpPrior.push_back(rowG);
         tmpPrior.push_back(rowE1);
+        tmpPrior.back()[4] = 40;
         break;
       case (dich_model::d_gamma):
       case (dich_model::d_weibull):
         tmpPrior.push_back(rowA);
         tmpPrior.push_back(rowB);
         tmpPrior.push_back(rowC);
-        tmpPrior.push_back(rowE2);
+        tmpPrior.push_back(pyMA->models[i] == dich_model::d_gamma ? gammaShape : weibullShape);
         break;
       case (dich_model::d_logistic):
       case (dich_model::d_probit):

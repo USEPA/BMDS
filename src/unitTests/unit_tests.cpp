@@ -152,6 +152,62 @@ void continuous_variance_rescaling_test() {
   check(exp3, cont_model::exp_3, exp3_parameters, false);
 }
 
+void loud_lognormal_prior_test() {
+  Eigen::MatrixXd prior{{2., 0., 1., 0., 18.}};
+  Eigen::VectorXd theta(1);
+  auto check = [&](double x, bool supported) {
+    theta(0) = x;
+    const double nlp = neg_log_prior_cpp3(theta, prior);
+    const double lp = prior_v(prior, theta);
+    if (supported) {
+      expect_true(std::isfinite(nlp) && std::isfinite(lp));
+    } else {
+      expect_true(std::isinf(nlp) && nlp > 0);
+      expect_true(std::isinf(lp) && lp < 0);
+    }
+  };
+  check(0, false);
+  check(18, true);
+  check(19, false);
+  prior(0, 4) = 40;
+  check(25, true);
+  check(40, true);
+  check(41, false);
+  prior(0, 3) = 2;
+  check(1.9, false);
+  check(2, true);
+  // Half the untruncated mass is below the median of 1.
+  prior(0, 3) = 0;
+  prior(0, 4) = 1;
+  check(1, true);
+  expect_true(std::abs(prior_v(prior, theta) - std::log(2 * gsl_ran_lognormal_pdf(1, 0, 1))) < 1e-12);
+}
+
+void efsa_lognormal_sd_test() {
+  constexpr double sigma = 0.25;
+  for (bool increasing : {false, true}) {
+    const double c = increasing ? 3.0 : 0.2;
+    Eigen::VectorXd parms(5);
+    // Set b = d = 1 so each forward curve has a simple closed form.
+    parms << 10.0, 1.0, c, 1.0, std::log(sigma * sigma);
+    for (double bmr : {1.0, 2.0}) {
+      auto check = [&](cont_model model, auto curve) {
+        const double dose = calcLoudBMD(
+            model, parms, CONTINUOUS_BMD_STD_DEV, bmr, true, false, increasing, 0.05
+        );
+        expect_true(std::isfinite(dose) && dose > 0.0);
+        const double ratio = 1.0 + (c - 1.0) * curve(dose);
+        expect_true(std::abs(std::log(ratio) / sigma - (increasing ? bmr : -bmr)) < 1e-8);
+      };
+      check(l_hill_efsa, [](double x) { return x / (1.0 + x); });
+      check(l_invexp_efsa, [](double x) { return std::exp(-1.0 / x); });
+      check(l_lognormal_efsa, [](double x) { return 0.5 * std::erfc(-std::log(x) / std::sqrt(2.0)); });
+      check(l_gamma_efsa, [](double x) { return 1.0 - std::exp(-x); });
+      check(l_lms_efsa, [](double x) { return 1.0 - std::exp(-x - x * x); });
+    }
+  }
+}
+
 }  // namespace
 
 int run_all_unitTests() {
@@ -161,6 +217,8 @@ int run_all_unitTests() {
   prior_mean_shift_test<IDPrior>();
   prior_mean_shift_test<IDPriorMCMC>();
   continuous_variance_rescaling_test();
+  efsa_lognormal_sd_test();
+  loud_lognormal_prior_test();
   objfunc_test();
   // Nlogist_probs_test();
   //// Nctr_probs_test();
@@ -1751,7 +1809,7 @@ void bridge_sample_test() {
   Eigen::MatrixXd priorr{
       {5, 19.0000000, 10.61764, 0.2050385, 1},
       {5, 18.0000000, 15.85227, 0.1968161, 1},
-      {2, 0.4700036, 0.42100, BMDS_MISSING, 1},
+      {2, 0.4700036, 0.42100, 0, 40},
       {4, 19.0000000, 14.61307, BMDS_MISSING, 1}
   };
 

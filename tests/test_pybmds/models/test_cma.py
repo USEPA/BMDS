@@ -12,7 +12,6 @@ from pybmds.types.cma import ContinuousModelAverage, ContinuousModelAverageResul
 from pybmds.types.continuous import ContinuousModelSettings
 
 
-## TO DO - to change when we have actual results from models
 class TestContinuousMa:
     @pytest.fixture
     def bridge_session(self):
@@ -73,6 +72,40 @@ class TestContinuousMa:
             assert native.bmdsRes.BMD_MA == BMDS_BLANK_VALUE
             assert native.bmd_dist == []
             assert average.results is None
+
+    def test_bridge_accepts_negative_log_means(self):
+        dataset = pybmds.ContinuousDataset(
+            doses=[0, 25, 50, 75, 100],
+            ns=[20] * 5,
+            means=[0.06, 0.08, 0.13, 0.25, 0.30],
+            stdevs=[0.04, 0.043, 0.038, 0.044, 0.037],
+        )
+        session = pybmds.Session(dataset=dataset)
+        for model in (pybmds.Models.ExponentialM3, pybmds.Models.ExponentialM5):
+            session.add_model(
+                model,
+                dict(
+                    priors=PriorClass.bayesian_loud,
+                    disttype=DistType.log_normal,
+                    bmr_type=pybmds.ContinuousRiskType.RelativeDeviation,
+                    bmr=0.1,
+                    n_chains=2,
+                    samples=1000,
+                    burnin=100,
+                    seed=123,
+                ),
+            )
+        session.add_model_averaging(weight_option="bridge")
+        session.execute()
+
+        average = session.model_average
+        factors = np.array([m.combinedLoudRes.int_factor for m in average.structs.result.models])
+        assert np.isfinite(factors).all()
+        assert (factors != BMDS_BLANK_VALUE).all()
+        weights = average.results.posteriors
+        assert (weights > 0).all()
+        expected = np.exp(factors - factors.max())
+        np.testing.assert_allclose(weights, expected / expected.sum())
 
     def test_model_settings_accept_defaults_instances_and_dicts(self):
         defaults = BmdModelAveragingContinuous.get_model_settings(None, None)
@@ -287,12 +320,21 @@ class TestContinuousMa:
                 "Power (NCV)": 4.388510,
                 "Hill (CV)": 35.358009,
                 "Hill (NCV)": 6.618328,
-                "Exponential 3 (CV)": 4.931707,
-                "Exponential 3 (NCV)": 6.797571,
-                "Exponential 3 (Lognormal)": 5.400804,
+                "Exponential 3 (CV)": 5.462038,
+                "Exponential 3 (NCV)": 7.449924,
+                "Exponential 3 (Lognormal)": 5.962154,
             },
             abs=0.005,
         )
+
+        # Each Exp3 draw must reach the requested decrease on its own curve.
+        average = session.model_average
+        for i, model in enumerate(average.models):
+            if isinstance(model, continuous.ExponentialM3):
+                doses = average.results.model_bmd_dist[i]
+                parms = average.results.model_parm_dist[i]
+                ratio = np.exp(-((parms[..., 1] * doses) ** parms[..., 2]))
+                np.testing.assert_allclose(ratio, 1 - settings["bmr"], atol=1e-6)
 
     def test_decreasing_lognormal_standard_deviation_uses_decreasing_side_delta(self):
         dataset = pybmds.ContinuousDataset(
@@ -316,7 +358,8 @@ class TestContinuousMa:
 
         result = model.execute()
 
-        assert result.bmd == pytest.approx(31.530069, abs=0.005)
+        # Median of the per-draw solutions to (b * BMD)^d = 2 * sigma_log.
+        assert result.bmd == pytest.approx(81.227815, abs=0.005)
 
     def test_prior_weights(self, cdataset3):
         # default; equal weights
@@ -380,6 +423,7 @@ class TestContinuousMa:
                 models=[
                     SimpleNamespace(
                         loudRes=SimpleNamespace(
+                            ll=-97.74373,
                             BMD=np.array([0.1, np.inf, 0.3]),
                             parms=np.array(
                                 [
@@ -422,6 +466,7 @@ class TestContinuousMa:
         assert isinstance(json.dumps(payload, allow_nan=False), str)
 
         rehydrated = ContinuousModelAverageResult.model_validate(payload)
+        assert rehydrated.model_loglikelihoods == [97.74373]
         assert len(rehydrated.bmd_dist) == 3
         assert len(rehydrated.model_bmd_dist[0]) == 3
         assert rehydrated.model_parm_dist[0].shape == (3, 2)

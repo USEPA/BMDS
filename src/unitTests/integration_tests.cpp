@@ -248,9 +248,10 @@ void runContLoudAnalysis() {
     // The fixed reference must still fall within half a percentile of the target.
     expect_true(std::abs(rank - q) <= 0.005);
   };
-  check_quantile("BMD", 0.5, ma_res.bmdsRes.BMD_MA, 37.7426);
-  check_quantile("BMDL", alpha, ma_res.bmdsRes.BMDL_MA, 28.2099);
-  check_quantile("BMDU", 1.0 - alpha, ma_res.bmdsRes.BMDU_MA, 45.1795);
+  // Continuous LOUD lognormal priors use model-specific bounds.
+  check_quantile("BMD", 0.5, ma_res.bmdsRes.BMD_MA, 37.6596);
+  check_quantile("BMDL", alpha, ma_res.bmdsRes.BMDL_MA, 28.1941);
+  check_quantile("BMDU", 1.0 - alpha, ma_res.bmdsRes.BMDU_MA, 45.1682);
 }
 
 // Helper routines

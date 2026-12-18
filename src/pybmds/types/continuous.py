@@ -41,7 +41,7 @@ def _display_loud_summary_value(value):
 def _display_loud_loglikelihood(value):
     value = _display_blank_value(value)
     if isinstance(value, float):
-        return ff(-abs(value))
+        return ff(value)
     return value
 
 

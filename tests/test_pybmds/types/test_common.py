@@ -2,7 +2,18 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from pybmds.types.common import NumpyFloatArray, NumpyIntArray, residual_of_interest
+from pybmds.constants import BMDS_BLANK_VALUE
+from pybmds.types.common import (
+    NumpyFloatArray,
+    NumpyIntArray,
+    loud_loglikelihood,
+    residual_of_interest,
+)
+
+
+@pytest.mark.parametrize("nll", [BMDS_BLANK_VALUE, np.nan, np.inf, -np.inf])
+def test_loud_loglikelihood_preserves_missing_values(nll):
+    assert loud_loglikelihood(nll) == BMDS_BLANK_VALUE
 
 
 def test_residual_of_interest():
