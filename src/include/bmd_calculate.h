@@ -348,8 +348,8 @@ bmd_analysis bmd_analysis_CNC(
     for (int attempt = 0; attempt < max_attempts; ++attempt) {
       Eigen::MatrixXd better;
       result = profile_cBMDNC<LL, PR>(
-          &model, BMDType, BMD, BMRF, tail_prob, step_size, target, isIncreasing,
-          refine_profile, better
+          &model, BMDType, BMD, BMRF, tail_prob, step_size, target, isIncreasing, refine_profile,
+          better
       );
       if (better.size() == 0) {
         if (result.rows() > 5) break;

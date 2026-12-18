@@ -725,8 +725,8 @@ Eigen::MatrixXd profile_cBMDNC(
       }
     }
     // Keep the best feasible restart point from either side of the profile.
-    if (refine_profile && best_res.functionV < best_like - 1e-6 &&
-        best_res.result > 0 && best_res.result < nlopt::MAXEVAL_REACHED &&
+    if (refine_profile && best_res.functionV < best_like - 1e-6 && best_res.result > 0 &&
+        best_res.result < nlopt::MAXEVAL_REACHED &&
         (best_res.max_parms.array() >= lb.array()).all() &&
         (best_res.max_parms.array() <= ub.array()).all()) {
       double value = M->negPenLike(best_res.max_parms);
