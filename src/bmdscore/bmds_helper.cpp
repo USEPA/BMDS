@@ -1544,7 +1544,6 @@ void calc_contAOD(
   aod->nParms[4] = CD.NR;
 
   // add tests of interest
-  // TODO:  need to check for bounded parms in A1,A2,A3,R
   double sumN = 0;
   for (int i = 0; i < 5; i++) {
     aod->AIC[i] = 2 * (-1 * aod->LL[i] + aod->nParms[i]);
@@ -7053,6 +7052,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   int THETA1_INDEX = 2;  // location of THETA1 parameter in parms vector
   int THETA2_INDEX = 3;  // location of THETA2 parameter in parms vector
   pyRes->validResult = false;
+  pyRes->bmdsRes.validResult = false;
   pyRes->bmd = BMDS_MISSING;
   pyRes->bmdsRes.BMD = BMDS_MISSING;
   pyRes->bmdsRes.BMDL = BMDS_MISSING;
@@ -7551,9 +7551,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 
     std::vector<double> pBak = pyRes->parms;
 
-    double retVal = opt_nctr(pyRes->parms, &objData);
-
-    if (retVal < 0) return;  // return with validResult = false
+    if (!opt_nctr(pyRes->parms, &objData)) return;
 
     // Unscale parameter estimates by max dose level
     if (!Spec[1]) {
@@ -7591,9 +7589,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
         pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
       }
 
-      // allow to continue even if retVal < 0
-      retVal = opt_nctr(pyRes->parms, &objData);
-      if (retVal < 0) return;
+      if (!opt_nctr(pyRes->parms, &objData)) return;
 
       // Unscale parameter estimates by max dose level
       if (!Spec[1]) {
@@ -7699,8 +7695,7 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     }
 
     objData.tol = 1e-12;
-    retVal = opt_nctr(pyRes->parms, &objData);
-    if (retVal < 0) return;
+    if (!opt_nctr(pyRes->parms, &objData)) return;
 
     objData.BMD_lk = objData.xlk;  // save BMD likelihood
     pyRes->LL = objData.xlk;
@@ -7723,11 +7718,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     // compute Hessian
     NCTR_vcv(pyRes->parms, pyRes->bmdsRes.bounded, &objData, vcv_tmp);
 
-    // TODO:  check retVal to make sure convergence was achieved
-    if (retVal > 0) {
-      pyRes->validResult = true;
-      pyRes->bmdsRes.validResult = true;
-    }
+    pyRes->validResult = true;
+    pyRes->bmdsRes.validResult = true;
 
   } else {
     std::cout << "Invalid nested dichotomous model choice" << std::endl;
@@ -8812,11 +8804,14 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
   return result;
 }
 
-double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
+bool nctr_converged(int status, double objective) {
+  return status > 0 && status < nlopt::MAXEVAL_REACHED && std::isfinite(objective);
+}
+
+bool opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
   std::vector<bool> Spec = objData->Spec;
   int nparm_prior = objData->prior.size() / 2;
 
-  double minf = 0.0;
   int nparm = p.size();
 
   std::vector<double> lb(nparm, 0.0);
@@ -8922,8 +8917,6 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
     }
   }
 
-  int result = nlopt::FAILURE;
-
   nlopt::opt opt(nlopt::LN_AUGLAG, nparm);
 
   nlopt::opt local_opt(nlopt::LD_LBFGS, nparm);
@@ -8948,16 +8941,12 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
   //	alpha + theta1*rij >=0
   //	alpha + theta1*rij < 1
 
-  bool good_opt = false;
-  int opt_iter = 0;
-
   std::vector<double> init(nparm, 1e-4);
   opt.set_initial_step(init);
   local_opt.set_initial_step(init);
 
   opt.set_min_objective(objfunc_nctr_ll, objData);
-  while (opt_iter < 2 && !good_opt) {
-    opt_iter++;
+  for (int opt_iter = 1; opt_iter <= 2; ++opt_iter) {
     if (opt_iter == 1)
       opt.set_local_optimizer((const nlopt::opt)local_opt);
     else
@@ -8976,32 +8965,26 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
     }  // end for
 
     try {
-      result = opt.optimize(p, minf);
-      good_opt = true;  // optimization succeded
+      double minf = std::numeric_limits<double>::quiet_NaN();
+      const int status = opt.optimize(p, minf);
+      if (nctr_converged(status, minf)) {
+        objData->xlk = -minf;
+        return true;
+      }
     } catch (nlopt::roundoff_limited &exec) {
-      good_opt = false;
       if (!objData->isBMDL) std::cout << "Round Off Limited" << std::endl;
     } catch (nlopt::forced_stop &exec) {
-      good_opt = false;
       if (!objData->isBMDL) std::cout << "Forced Stop" << std::endl;
     } catch (const std::invalid_argument &exc) {
       if (!objData->isBMDL) std::cout << "Invalid Argument" << std::endl;
-      good_opt = false;
     } catch (const std::exception &exc) {
       if (!objData->isBMDL) std::cout << "Std Exception" << std::endl;
-      good_opt = false;
     } catch (...) {
       if (!objData->isBMDL) std::cout << "Default Exception" << std::endl;
-      good_opt = false;
-    }
-
-    if (result > 5 || result < 0) {  // Either 5 =
-      good_opt = false;
     }
   }
-  objData->xlk = -1.0 * minf;
-
-  return result;
+  objData->xlk = -std::numeric_limits<double>::infinity();
+  return false;
 }
 
 void probability_inrange(double *ex) {
@@ -9936,8 +9919,7 @@ double BMDL_func_nctr(
     std::vector<double> trial = p;
     trial[1] = beta;  // NCTR_probs replaces beta using the candidate dose.
     trial[4] = power;
-    const int status = opt_nctr(trial, objData);
-    if (status > 0 && status < nlopt::MAXEVAL_REACHED && std::isfinite(objData->xlk)) {
+    if (opt_nctr(trial, objData)) {
       bestLL = (std::max)(bestLL, objData->xlk);
     }
   };

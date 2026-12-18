@@ -2217,19 +2217,15 @@ void runPythonContLoud() {
 
   bool isIncreasing;
 
-  // TODO make sure all user settings are passed and used correctly
-  // enum distribution dist = normal;  // normal, normal_ncv, log_normal
-  bool detectAdvDir = true;  // if false then need to set isIncreasing
-  // bool countAllParmsOnBoundary = true;
-
-  // int degree = 2;  // for polynomial only
-
+  bool detectAdvDir = true;
+  bool countAllParmsOnBoundary = false;
+  double tailProb = 0.01;
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
   int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
                       // hybrid_added   from src/include/cmodeldefs.h
   int iter = 20000;
-  int burnin = 5000;
+  int burnin = 4000;
   int chains = 4;
   long seed = 123456;
 
@@ -2321,6 +2317,10 @@ void runPythonContLoud() {
   // int datatype = loud_datatype::l_individual;
   // isIncreasing = true;
 
+  if (models.empty() || models.size() != dists.size()) {
+    fprintf(stderr, "Expected one distribution per LOUD model\n");
+    exit(EXIT_FAILURE);
+  }
   int nmodels = models.size();
   int numDataRows = sizeof(D) / sizeof(D[0]);
 
@@ -2341,8 +2341,8 @@ void runPythonContLoud() {
     }
   }
 
-  // declare analysis
-  struct python_continuous_analysis anal;
+  python_continuousMA_analysis ma_info{};
+  auto &anal = ma_info.pyCA;
 
   anal.Y.assign(Y, Y + numDataRows);
   anal.n = numDataRows;
@@ -2351,57 +2351,25 @@ void runPythonContLoud() {
     anal.sd.assign(SD, SD + numDataRows);
   }
   anal.doses.assign(D, D + numDataRows);
-  // anal.disttype = dist;
-  if (!detectAdvDir) {
-    anal.isIncreasing = isIncreasing;
-  }
-
-  anal.n = numDataRows;
-  anal.detectAdvDir = detectAdvDir;
-
-  //  if (suffStat) {
-  //    anal.n_group.assign(N, N + numDataRows);
-  //    anal.sd.assign(SD, SD + numDataRows);
-  //  }
-  //  anal.disttype = dist;
-  //  if (!detectAdvDir) {
-  //    anal.isIncreasing = isIncreasing;
-  //  }
-
   anal.alpha = alpha;
-  anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra,
-                             // 6 = hybrid_extra. See src/include/cmodeldefs.h.
+  anal.BMD_type = BMD_type;
   anal.BMR = BMRF;
-  //  anal.samples = 0;  // num MCMC samples
-  //  anal.tail_prob = 0.01;
+  anal.tail_prob = tailProb;
   anal.suff_stat = suffStat;
-  anal.isIncreasing = isIncreasing;
-  //  anal.parms = numParms;
-  //  anal.prior_cols = prCols;
-  //  anal.transform_dose = 0;
-  //  anal.prior.assign(prior, prior + anal.prior_cols * anal.parms);
-  //  anal.restricted = restricted;
   anal.detectAdvDir = detectAdvDir;
+  if (!detectAdvDir) anal.isIncreasing = isIncreasing;
+  anal.countAllParmsOnBoundary = countAllParmsOnBoundary;
   anal.samples = iter;
   anal.burnin = burnin;
   anal.chains = chains;
 
-  struct python_continuousMA_analysis ma_info;
-  // ma_info.actual_parms = numParms;
-  // ma_info.models = models;
-  // ma_info.priors = pr;
-  // ma_info.modelPriors = modelPriors;
-  // ma_info.nmodels = numModels;
-  ma_info.pyCA = anal;
   ma_info.datatype = datatype;
-  // ma_info.iter = iter;
-  // ma_info.burnin = burnin;
   ma_info.weightOption = weightOption;
 
   ma_info.models = models;
   ma_info.loud_dist_type = dists;
   ma_info.nmodels = nmodels;
-  ma_info.prior_cols = std::vector<int>(nmodels, 5);
+  ma_info.prior_cols = std::vector<int>(nmodels, prCols);
   ma_info.seed = seed;
 
   ma_info.priors = createDefaultPriors(&ma_info);
@@ -2423,7 +2391,7 @@ void runPythonContLoud() {
     res[i].cov.assign(res[i].nparms * res[i].nparms, BMDS_MISSING);
   }
 
-  struct BMDSMA_results bmdsRes;
+  BMDSMA_results bmdsRes{};
   bmdsRes.BMD.assign(nmodels, BMDS_MISSING);
   bmdsRes.BMDL.assign(nmodels, BMDS_MISSING);
   bmdsRes.BMDU.assign(nmodels, BMDS_MISSING);
@@ -2433,13 +2401,21 @@ void runPythonContLoud() {
   bmdsRes.BMDL_MA = BMDS_MISSING;
   bmdsRes.BMDU_MA = BMDS_MISSING;
 
-  struct python_continuousMA_result ma_res;
+  python_continuousMA_result ma_res{};
   ma_res.nmodels = nmodels;
   ma_res.models = res;
   ma_res.bmdsRes = bmdsRes;
 
   pythonBMDSLoud(&ma_info, &ma_res);
 
+  for (int i = 0; i < nmodels; ++i) {
+    const auto &fit = ma_res.models[i];
+    if (fit.model != models[i] || fit.dist != dists[i] || fit.loudRes.size() != chains ||
+        fit.combinedLoudRes.BMD.size() != static_cast<Eigen::Index>(iter) * chains) {
+      fprintf(stderr, "Unexpected LOUD model or sampling results at index %d\n", i);
+      exit(EXIT_FAILURE);
+    }
+  }
   printBmdsStruct(&ma_res);
 }
 

@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -82,6 +83,32 @@ void check_added_risk_bounds(
   }
 }
 
+void dichotomous_estimate_test() {
+  const Eigen::MatrixXd responses{{2., 100.}, {12., 100.}, {21., 100.}};
+  const Eigen::MatrixXd doses{{0.}, {0.5}, {1.}};
+  dich_qlinearModelNC likelihood(responses, doses, 1);
+  IDPrior prior(Eigen::MatrixXd{{0., 0., 0., -18., 18.}, {0., 0., 0., 0., 18.}});
+  dBMDModel<dich_qlinearModelNC, IDPrior> model(likelihood, prior, {false, true}, {0., 2.});
+  auto check_missing = [&]() {
+    expect_true(std::isnan(model.added_riskBMDNC(0.1)));
+    expect_true(std::isnan(model.extra_riskBMDNC(0.1)));
+  };
+  check_missing();
+  model.theta = Eigen::MatrixXd::Zero(1, 1);
+  check_missing();
+  model.theta = Eigen::MatrixXd::Zero(2, 2);
+  check_missing();
+  model.setEST(Eigen::MatrixXd{{std::numeric_limits<double>::quiet_NaN()}, {2.}});
+  check_missing();
+  model.setEST(Eigen::MatrixXd{{std::numeric_limits<double>::infinity()}, {2.}});
+  check_missing();
+
+  // A zero intercept gives background risk 0.5. Both calculations must use the fixed slope.
+  model.theta = Eigen::MatrixXd{{0.}, {1.}};
+  expect_true(std::abs(model.added_riskBMDNC(0.1) + std::log(0.8) / 2) < 1e-12);
+  expect_true(std::abs(model.extra_riskBMDNC(0.1) + std::log(0.9) / 2) < 1e-12);
+}
+
 void added_risk_bounds_test() {
   check_added_risk_bounds<logistic_inequality>(
       LOGISTIC_BMD_ADDED_NC_INEQUALITY, [](double x) { return 1.0 / (1.0 + std::exp(-x)); },
@@ -91,6 +118,33 @@ void added_risk_bounds_test() {
       PROBIT_BMD_ADDED_NC_INEQUALITY, [](double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); },
       "Probit slope bound does not reproduce added risk"
   );
+}
+
+template <class Prior>
+void prior_validation_test() {
+  const Eigen::MatrixXd valid{
+      {iid_mle, 0, 0, 0, 0}, {iid_lognormal, -2, 1, 0, 1}, {5, 3, 0, 2, 0}
+  };
+  Prior prior(valid);
+  auto reject = [&](const Eigen::MatrixXd &invalid) {
+    try {
+      Prior bad(invalid);
+      expect_true(false);
+    } catch (const std::invalid_argument &) {
+    }
+    try {
+      prior.set_prior(invalid);
+      expect_true(false);
+    } catch (const std::invalid_argument &) {
+    }
+    expect_true(prior.get_prior().isApprox(valid));
+  };
+  reject(Eigen::MatrixXd(0, 5));
+  reject(Eigen::MatrixXd::Zero(1, 4));
+  reject(Eigen::MatrixXd{{iid_mle, 0, 0, 1, -1}});
+  reject(Eigen::MatrixXd{{iid_normal, 0, 0, -1, 1}});
+  reject(Eigen::MatrixXd{{iid_lognormal, 0, -1, 0, 1}});
+  reject(Eigen::MatrixXd{{iid_normal, 0, 1, 0, std::numeric_limits<double>::quiet_NaN()}});
 }
 
 template <class Prior>
@@ -208,12 +262,26 @@ void efsa_lognormal_sd_test() {
   }
 }
 
+void nctr_convergence_test() {
+  expect_true(nctr_converged(nlopt::SUCCESS, 1.0));
+  expect_true(nctr_converged(nlopt::XTOL_REACHED, 0.0));
+  expect_true(!nctr_converged(nlopt::FAILURE, 1.0));
+  expect_true(!nctr_converged(nlopt::MAXEVAL_REACHED, 1.0));
+  expect_true(!nctr_converged(nlopt::MAXTIME_REACHED, 1.0));
+  expect_true(!nctr_converged(nlopt::SUCCESS, std::numeric_limits<double>::quiet_NaN()));
+  expect_true(!nctr_converged(nlopt::SUCCESS, std::numeric_limits<double>::infinity()));
+}
+
 }  // namespace
 
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
+  nctr_convergence_test();
   multistage_optimizer_fallback_test();
+  dichotomous_estimate_test();
   added_risk_bounds_test();
+  prior_validation_test<IDPrior>();
+  prior_validation_test<IDPriorMCMC>();
   prior_mean_shift_test<IDPrior>();
   prior_mean_shift_test<IDPriorMCMC>();
   continuous_variance_rescaling_test();
@@ -268,6 +336,13 @@ void dicho_loud_model_fit_test() {
   struct fitResult fitOut;
   fitOut.BMD = bmd;
 
+  // These tests transform saved draws without sampling from the priors.
+  auto fit_draws = [&](auto fit, const Eigen::MatrixXd &draws) {
+    fitIn.priorr = Eigen::MatrixXd::Zero(draws.cols(), 5);
+    fitIn.priorr.col(4).setConstant(1e8);
+    fit(&fitIn, &fitOut, draws);
+  };
+
   // QLINEAR
   fitIn.model = dich_model::d_qlinear;
   const Eigen::MatrixXd R_qlinear{
@@ -292,7 +367,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_qlinear(&fitIn, &fitOut, R_qlinear);
+  fit_draws(fit_qlinear, R_qlinear);
 
   expect_true(parms_qlinear.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_qlinear.isApprox(fitOut.BMD, 1.5e-6));
@@ -322,7 +397,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_logistic(&fitIn, &fitOut, R_logistic);
+  fit_draws(fit_logistic, R_logistic);
 
   expect_true(parms_logistic.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_logistic.isApprox(fitOut.BMD, 1.5e-6));
@@ -351,7 +426,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_probit(&fitIn, &fitOut, R_probit);
+  fit_draws(fit_probit, R_probit);
 
   expect_true(parms_probit.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_probit.isApprox(fitOut.BMD, 1.5e-6));
@@ -380,7 +455,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_mstage2(&fitIn, &fitOut, R_mstage2);
+  fit_draws(fit_mstage2, R_mstage2);
 
   expect_true(parms_mstage2.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_mstage2.isApprox(fitOut.BMD, 1.5e-6));
@@ -409,7 +484,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_loglogistic(&fitIn, &fitOut, R_loglogistic);
+  fit_draws(fit_loglogistic, R_loglogistic);
 
   expect_true(parms_loglogistic.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_loglogistic.isApprox(fitOut.BMD, 1.5e-6));
@@ -438,7 +513,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_logprobit(&fitIn, &fitOut, R_logprobit);
+  fit_draws(fit_logprobit, R_logprobit);
 
   expect_true(parms_logprobit.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_logprobit.isApprox(fitOut.BMD, 1.5e-6));
@@ -467,7 +542,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_dhill(&fitIn, &fitOut, R_dhill);
+  fit_draws(fit_dhill, R_dhill);
 
   expect_true(parms_dhill.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_dhill.isApprox(fitOut.BMD, 1.5e-6));
@@ -496,7 +571,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_weibull(&fitIn, &fitOut, R_weibull);
+  fit_draws(fit_weibull, R_weibull);
 
   expect_true(parms_weibull.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_weibull.isApprox(fitOut.BMD, 1.5e-6));
@@ -525,7 +600,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_dgamma(&fitIn, &fitOut, R_dgamma);
+  fit_draws(fit_dgamma, R_dgamma);
 
   expect_true(parms_dgamma.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_dgamma.isApprox(fitOut.BMD, 1.5e-6));

@@ -63,7 +63,7 @@ class binomialBMD : public binomialLL {
     rV << 1.0, d;  // by default the
                    // dose is the last parameter in X
     return rV;
-  }  // TODO Make one with covariates!
+  }
 
   // Computes the BMD with a given BMR assuming no covariates NC option
   virtual double compute_BMD_ADDED_NC(Eigen::MatrixXd theta, double BMR) {

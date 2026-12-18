@@ -79,18 +79,20 @@ class dBMDModel : public statModel<LL, PR> {
     return statModel<LL, PR>::log_likelihood.BMR_CONSTRAINT(theta, grad, BMR, isExtra);
   }
 
-  // These functions return the added risk and extra risk
-  // NC is a no covariates option
+  bool hasEstimate() {
+    return this->theta.rows() == this->nParms() && this->theta.cols() == 1 &&
+           this->theta.allFinite();
+  }
+
+  // Added and extra risk without covariates.
   double added_riskBMDNC(double BMR) {
-    // set all the fixed parameters to their value
-    // to do check if the model has an estimate
-    return statModel<LL, PR>::log_likelihood.compute_BMD_ADDED_NC(statModel<LL, PR>::theta, BMR);
+    if (!hasEstimate()) return std::numeric_limits<double>::quiet_NaN();
+    return this->log_likelihood.compute_BMD_ADDED_NC(this->getEST(), BMR);
   };
 
   double extra_riskBMDNC(double BMR) {
-    // to do check if the model has an estimate
-    // set all the fixed parameters to their value
-    return statModel<LL, PR>::log_likelihood.compute_BMD_EXTRA_NC(this->getEST(), BMR);
+    if (!hasEstimate()) return std::numeric_limits<double>::quiet_NaN();
+    return this->log_likelihood.compute_BMD_EXTRA_NC(this->getEST(), BMR);
   };
 
   Eigen::MatrixXd start_equalityOptim(Eigen::MatrixXd theta, double BMD, double BMR, bool isExtra) {
