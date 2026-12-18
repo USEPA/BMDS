@@ -9038,18 +9038,18 @@ double opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
       good_opt = true;  // optimization succeded
     } catch (nlopt::roundoff_limited &exec) {
       good_opt = false;
-      std::cout << "Round Off Limited" << std::endl;
+      if (!objData->isBMDL) std::cout << "Round Off Limited" << std::endl;
     } catch (nlopt::forced_stop &exec) {
       good_opt = false;
-      std::cout << "Forced Stop" << std::endl;
+      if (!objData->isBMDL) std::cout << "Forced Stop" << std::endl;
     } catch (const std::invalid_argument &exc) {
-      std::cout << "Invalid Argument" << std::endl;
+      if (!objData->isBMDL) std::cout << "Invalid Argument" << std::endl;
       good_opt = false;
     } catch (const std::exception &exc) {
-      std::cout << "Std Exception" << std::endl;
+      if (!objData->isBMDL) std::cout << "Std Exception" << std::endl;
       good_opt = false;
     } catch (...) {
-      std::cout << "Default Exception" << std::endl;
+      if (!objData->isBMDL) std::cout << "Default Exception" << std::endl;
       good_opt = false;
     }
 
@@ -9851,14 +9851,13 @@ double calcNCTRCLs(
     fa = BMDL_func_nctr(pa, xa, tol, objData);
   }
 
-  double val;  // either BMDL or BMDU
-  if (fa < 0.0 || !std::isfinite(fa)) {
-    val = BMDS_MISSING;
-  } else {
-    val = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nctr, pb, 1.0e-14, objData);
-  }
+  if (fa < 0.0 || !std::isfinite(fa)) return BMDS_MISSING;
 
-  return val;
+  const double limit = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nctr, pb, 1.0e-14, objData);
+  if (!std::isfinite(limit) || limit <= 0.0) return BMDS_MISSING;
+  // A jump between local optima can narrow the bracket without reaching the target.
+  const double residual = BMDL_func_nctr(pb, limit, 1.0e-14, objData);
+  return std::abs(residual) <= 1e-5 ? limit : BMDS_MISSING;
 }
 
 double calcNlogisticCLs(
@@ -9988,17 +9987,31 @@ double BMDL_func_nctr(
   objData->isBMDL = true;
   objData->Spec[1] = true;  // beta is constrained by D
 
-  std::vector<double> ptmp = p;
-  ptmp[1] = ptmp[1] * pow(xmax, ptmp[4]);
-
-  double retVal = opt_nctr(ptmp, objData);
-  objData->Spec = SpecOrig;
-
-  if (retVal < 0) {
-    return 1e6;  // signal profile log-likelhood is well below threshold
+  // Weak responses can have competing optima at very different powers.
+  double bestLL = -std::numeric_limits<double>::infinity();
+  const double beta = p[1] * pow(xmax, p[4]);
+  auto fit = [&](double power) {
+    std::vector<double> trial = p;
+    trial[1] = beta;  // NCTR_probs replaces beta using the candidate dose.
+    trial[4] = power;
+    const int status = opt_nctr(trial, objData);
+    if (status > 0 && status < nlopt::MAXEVAL_REACHED && std::isfinite(objData->xlk)) {
+      bestLL = (std::max)(bestLL, objData->xlk);
+    }
+  };
+  fit(p[4]);
+  if (!SpecOrig[4]) {
+    const double upper = objData->prior[objData->prior.size() / 2 + 4];
+    fit((objData->prior[4] + upper) / 2.0);
+    if (upper != p[4]) fit(upper);
   }
-
-  return (BMD_lk - LR) - objData->xlk;
+  objData->Spec = SpecOrig;
+  objData->xlk = bestLL;
+  if (!std::isfinite(bestLL)) {
+    std::cout << "NCTR profile fit failed at dose " << D << std::endl;
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  return (BMD_lk - LR) - bestLL;
 }
 
 double round_to(double value, double precision) {
@@ -10079,6 +10092,7 @@ double zeroin_nested(
   b = bx;
   fa = (*f)(Parms, a, ck, objData);
   fb = (*f)(Parms, b, ck, objData);
+  if (!std::isfinite(fa) || !std::isfinite(fb)) return BMDS_MISSING;
   c = a;
   fc = fa;
   int pass = 1;
@@ -10157,8 +10171,8 @@ double zeroin_nested(
     a = b;
     fa = fb; /* Save the previous approx.	*/
     b += new_step;
-    fb = (*f)(Parms, b, ck, objData);               /* Do step to a new
-                                                       approxim.	*/
+    fb = (*f)(Parms, b, ck, objData);
+    if (!std::isfinite(fb)) return BMDS_MISSING;
     if ((fb > 0 && fc > 0) || (fb < 0 && fc < 0)) { /* Adjust c for it to have a
                                                        sign*/
       c = a;

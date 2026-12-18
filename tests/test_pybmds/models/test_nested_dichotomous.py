@@ -201,6 +201,17 @@ class TestNestedLogistic:
 
 
 class TestNctr:
+    @pytest.mark.parametrize("max_dose", [1, 10, 100, 1000])
+    def test_dose_units(self, max_dose):
+        settings = dict(bmr=0.1, bootstrap_seed=1, bootstrap_iterations=10)
+        result = nested_dichotomous.Nctr(w4b_dataset(max_dose), settings=settings).execute()
+        assert result.has_completed
+        scale = 100 / max_dose
+        assert result.bmdl * scale == pytest.approx(16.08961, abs=0.005)
+        assert result.bmd * scale == pytest.approx(23.400, abs=0.005)
+        # Independent constrained fits reach the target LL drop at power 18.
+        assert result.bmdu * scale == pytest.approx(94.77379, abs=0.005)
+
     def test_param_names(self, nd_dataset, nd_dataset4):
         assert nd_dataset.num_dose_groups == 3
         assert nd_dataset4.num_dose_groups == 4

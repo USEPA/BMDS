@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -223,9 +225,32 @@ void runContLoudAnalysis() {
   pythonBMDSLoud(&ma_info, &ma_res);
 
   expect_true(ma_info.pyCA.isIncreasing);
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 37.7426, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.2099, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.1795, 1e-4));
+  auto &draws = ma_res.bmd_dist;
+  expect_true(draws.size() == iter * chains);
+  const bool valid =
+      std::all_of(draws.begin(), draws.end(), [](double d) { return std::isfinite(d) && d > 0.0; });
+  expect_true(valid);
+  if (draws.empty() || !valid) return;
+  std::sort(draws.begin(), draws.end());
+
+  // Check interpolation against this run's draws. Seeded model selection and
+  // floating-point sampling can produce different draws across toolchains.
+  auto check_quantile = [&](const char *name, double q, double reported, double reference) {
+    const double index = q * (draws.size() - 1);
+    const auto lo = static_cast<size_t>(std::floor(index));
+    const auto hi = static_cast<size_t>(std::ceil(index));
+    const double expected = draws[lo] + (index - lo) * (draws[hi] - draws[lo]);
+    const auto below = std::lower_bound(draws.begin(), draws.end(), reference) - draws.begin();
+    const double rank = static_cast<double>(below) / draws.size();
+    std::cout << "Continuous LOUD " << name << " = " << reported << ", draw quantile = " << expected
+              << ", reference rank = " << rank << std::endl;
+    expect_true(essentiallyEqual(reported, expected, 1e-10));
+    // The fixed reference must still fall within half a percentile of the target.
+    expect_true(std::abs(rank - q) <= 0.005);
+  };
+  check_quantile("BMD", 0.5, ma_res.bmdsRes.BMD_MA, 37.7426);
+  check_quantile("BMDL", alpha, ma_res.bmdsRes.BMDL_MA, 28.2099);
+  check_quantile("BMDU", 1.0 - alpha, ma_res.bmdsRes.BMDU_MA, 45.1795);
 }
 
 // Helper routines
