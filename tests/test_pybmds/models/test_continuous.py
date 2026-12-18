@@ -454,6 +454,7 @@ def test_increasing_lognormal(cdataset2):
 @pytest.mark.parametrize(
     "model_class,disttype",
     [
+        (continuous.Power, DistType.normal),
         (continuous.Polynomial, DistType.normal),
         (continuous.ExponentialM3, DistType.normal),
         (continuous.ExponentialM5, DistType.normal),

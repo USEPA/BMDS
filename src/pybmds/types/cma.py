@@ -1,4 +1,3 @@
-import warnings
 from typing import Self
 
 import numpy as np
@@ -460,16 +459,15 @@ class ContinuousModelAverageResult(ModelAverageResult):
 
         extra_values = [summary.bmd] if summary.bmd >= 0 else []
         dr_x = model.dataset.dose_linspace(extra_values=extra_values)
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message=".*invalid value encountered.*")
-            warnings.filterwarnings("ignore", message=".*divide by zero encountered.*")
-            dr_y = clean_array(model.dr_curve(dr_x, parameters.values))
-
         xs = np.asarray([summary.bmdl, summary.bmd, summary.bmdu], dtype=float)
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message=".*invalid value encountered.*")
-            warnings.filterwarnings("ignore", message=".*divide by zero encountered.*")
-            critical_ys = clean_array(model.dr_curve(xs, parameters.values))
+        params = parameters.values
+        if (np.isfinite(params) & (params != constants.BMDS_BLANK_VALUE)).all():
+            with np.errstate(invalid="ignore", divide="ignore"):
+                dr_y = clean_array(model.dr_curve(dr_x, params))
+                critical_ys = clean_array(model.dr_curve(xs, params))
+        else:
+            dr_y = np.full_like(dr_x, constants.BMDS_BLANK_VALUE)
+            critical_ys = np.full_like(xs, constants.BMDS_BLANK_VALUE)
         critical_ys[critical_ys <= 0] = constants.BMDS_BLANK_VALUE
 
         plotting = ContinuousPlotting(

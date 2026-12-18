@@ -1271,11 +1271,18 @@ class TestSessionPlot:
         )
         session.execute()
 
-        fig = session.plot(colorize=False)
-        ax = fig.gca()
+        # A finite negative response is valid. Only missing or nonfinite values invalidate a curve.
+        valid, blank, missing_params = session.models[:3]
+        valid.results.plotting.dr_y[-1] = -1.0
+        blank.results.plotting.dr_y[-1] = BMDS_BLANK_VALUE
+        missing_params.results.parameters.values[0] = BMDS_BLANK_VALUE
 
-        assert not any(np.all(line.get_ydata() == BMDS_BLANK_VALUE) for line in ax.lines)
-        assert not any(np.nanmin(line.get_ydata()) < 0 for line in ax.lines)
+        fig = session.plot(colorize=False)
+        curves = [line.get_ydata(orig=False) for line in fig.gca().lines]
+
+        assert any(np.array_equal(y, valid.results.plotting.dr_y) for y in curves)
+        assert not any(np.array_equal(y, missing_params.results.plotting.dr_y) for y in curves)
+        assert all(np.isfinite(y).all() and BMDS_BLANK_VALUE not in y for y in curves)
 
     @pytest.mark.mpl_image_compare
     def test_continuous_colorize(self, cdataset):
