@@ -663,34 +663,22 @@ optimizationResult cfindMAX_W_BOUND(
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Function profile_BMDNC(dBMDModel<LL, PR>  *M,
-//						 bool isExtra,		// true if it is false if it
-// is added 						 double BMR, double BMDchange,
-// double totalChange, 						 bool robust) Purpose: This function
-// iteratively changes the BMD by a BMDchange%
-//          until a total change in the penalized likelihood is found.
-// Input  : dBMDModel<LL, PR>  *M - Dichotomous BMD model
-//		   bool isExtra          - true if it is extra risk
-//          double BMD			 - current BMD at the MAP
-//		   double BMR            - BMR [0,1]
-//	       double BMDchange      - %Change in the BMD to increment each time
-//		   double totalChange    - totalChange in penalized likelihood before one stops
-//          bool   robust         - true if we do a robust search of the optimization space, false
-//          otherwise
-////////////////////////////////////////////////////////////////////////////////
+// Follow both sides of the continuous profile. Return an improved starting
+// point in better if a constrained fit beats the unconstrained estimate.
 template <class LL, class PR>
 Eigen::MatrixXd profile_cBMDNC(
     cBMDModel<LL, PR> *M, contbmd BMDType, const double BMD, const double BMRF,
-    const double tail_prob, const double BMDchange, const double totalChange, bool isIncreasing
+    const double tail_prob, const double BMDchange, const double target, bool isIncreasing,
+    bool refine_profile, Eigen::MatrixXd &better
 ) {
-  double mapBMD = BMD;  // current BMD evaluated at estimate M->getEST
+  const double totalChange = target + 0.05;  // continue slightly past the requested limit
   Eigen::MatrixXd parms = M->getEST();
   Eigen::MatrixXd result(3, 1);
   optimizationResult oR;
 
   double MAP_LIKE = M->negPenLike(parms);
-  Eigen::MatrixXd ret1(3, 1), ret2, fParms;
-  std::list<Eigen::MatrixXd> CL, temp1, temp2;
+  double best_like = MAP_LIKE;
+  std::list<Eigen::MatrixXd> CL;
 
   // Helper lambda to run a profile step from the current warm-start plus
   // boundary/interior multi-start candidates so the optimizer does not remain
@@ -736,78 +724,67 @@ Eigen::MatrixXd profile_cBMDNC(
         best_res = cur;
       }
     }
+    // Keep the best feasible restart point from either side of the profile.
+    if (refine_profile && best_res.functionV < best_like - 1e-6 &&
+        best_res.result > 0 && best_res.result < nlopt::MAXEVAL_REACHED &&
+        (best_res.max_parms.array() >= lb.array()).all() &&
+        (best_res.max_parms.array() <= ub.array()).all()) {
+      double value = M->negPenLike(best_res.max_parms);
+      if (value < best_like - 1e-6) {
+        best_like = value;
+        better = best_res.max_parms;
+      }
+    }
     return best_res;
   };
 
-  double CLIKE = MAP_LIKE;
-  int max_iters = 0;
-  double CBMD = BMD * (1.0 - BMDchange);
-  double PLIKE = CLIKE;
-  double PBMD = BMD;
-  bool error = false;
+  result << MAP_LIKE, BMD, 666;
+  CL.push_back(result);
+  for (int direction : {-1, 1}) {
+    parms = M->getEST();
+    double dose = BMD;
+    double drop = 0;
+    auto append = [&](const Eigen::MatrixXd &point) {
+      if (direction < 0)
+        CL.push_front(point);
+      else
+        CL.push_back(point);
+    };
 
-  ret1(0, 0) = PLIKE;
-  ret1(1, 0) = BMD;
-  ret1(2, 0) = 666;
-  CL.push_front(ret1);
+    for (int i = 0; i < 300 && std::abs(drop) < totalChange; ++i) {
+      const double next = dose * (1 + direction * BMDchange);
+      if (!std::isfinite(next)) break;
+      oR = solve_profile_step(parms, next);
+      const double next_drop = oR.functionV - MAP_LIKE;
 
-  while (fabs(MAP_LIKE - CLIKE) < totalChange && max_iters < 300) {
-    // fit the profile likelihood
-    //    if (M->type_of_profile(BMDType) == PROFILE_EQUALITY) {
-    //      oR = cfindMAX_W_EQUALITY<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing,
-    //      tail_prob);
-    //    } else {
-    //      oR = cfindMAX_W_BOUND<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
-    //    }
-    oR = solve_profile_step(parms, CBMD);
+      // Refine the bracket using the nearby fit before converting to probabilities.
+      if (refine_profile && !better.size() && drop < target && next_drop > target) {
+        double inside = dose, outside = next;
+        for (int j = 0; j < 24; ++j) {
+          const double mid = (inside + outside) / 2;
+          auto trial = solve_profile_step(parms, mid);
+          const double error = trial.functionV - MAP_LIKE - target;
+          if (!std::isfinite(error) || better.size()) return Eigen::MatrixXd(0, 3);
+          if (std::abs(error) < 1e-5 || j == 23) {
+            if (std::abs(error) > 1e-3) return Eigen::MatrixXd(0, 3);
+            result << trial.functionV, mid, trial.result;
+            append(result);
+            break;
+          }
+          parms = trial.max_parms;
+          if (error < 0)
+            inside = mid;
+          else
+            outside = mid;
+        }
+      }
 
-    parms = oR.max_parms;
-    result(0, 0) = oR.functionV;
-    result(1, 0) = CBMD;
-    result(2, 0) = oR.result;
-    temp1.push_front(parms);
-
-    CLIKE = oR.functionV;
-    PLIKE = CLIKE;
-    CBMD *= 1 - BMDchange;
-    CL.push_front(result);
-    max_iters++;
-
-    if (std::isnan(oR.functionV)) {
-      error = true;
+      result << oR.functionV, next, oR.result;
+      append(result);
+      dose = next;
+      drop = next_drop;
+      parms = oR.max_parms;
     }
-  }
-
-  CLIKE = MAP_LIKE;
-  CBMD = BMD * (1.0 + BMDchange);
-  max_iters = 0;
-  parms = M->getEST();
-  error = false;
-
-  while (fabs(MAP_LIKE - CLIKE) < totalChange && max_iters < 300 && !error) {
-    //    if (M->type_of_profile(BMDType) == PROFILE_EQUALITY) {
-    //      oR = cfindMAX_W_EQUALITY<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing,
-    //      tail_prob);
-    //    } else {
-    //      oR = cfindMAX_W_BOUND<LL, PR>(M, parms, BMDType, CBMD, BMRF, isIncreasing, tail_prob);
-    //    }
-    oR = solve_profile_step(parms, CBMD);
-
-    parms = oR.max_parms;
-    result(0, 0) = oR.functionV;
-    result(1, 0) = CBMD;
-    result(2, 0) = oR.result;
-    CLIKE = oR.functionV;
-    PLIKE = CLIKE;
-    CBMD *= 1 + BMDchange;
-
-    if (std::isnan(oR.functionV) || std::isinf(CBMD)) {
-      error = true;
-    }
-
-    CL.push_back(result);
-
-    max_iters++;
   }
 
   // Take the lists and put them in one big
@@ -822,6 +799,11 @@ Eigen::MatrixXd profile_cBMDNC(
   returnMat.col(0).array() = round(round(1e4 * returnMat.col(0).array()) - round(1e4 * MAP_LIKE)) /
                              1e4;  // round it to be within the optimizers tol
 
+  if (refine_profile) {
+    // Never turn a negative drop into an extreme tail probability.
+    if (returnMat.col(0).minCoeff() < -1e-4) return Eigen::MatrixXd(0, 3);
+    returnMat.col(0) = returnMat.col(0).cwiseMax(0.0);
+  }
   return returnMat;
 }
 
