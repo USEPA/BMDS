@@ -79,18 +79,20 @@ class dBMDModel : public statModel<LL, PR> {
     return statModel<LL, PR>::log_likelihood.BMR_CONSTRAINT(theta, grad, BMR, isExtra);
   }
 
-  // These functions return the added risk and extra risk
-  // NC is a no covariates option
+  bool hasEstimate() {
+    return this->theta.rows() == this->nParms() && this->theta.cols() == 1 &&
+           this->theta.allFinite();
+  }
+
+  // Added and extra risk without covariates.
   double added_riskBMDNC(double BMR) {
-    // set all the fixed parameters to their value
-    // to do check if the model has an estimate
-    return statModel<LL, PR>::log_likelihood.compute_BMD_ADDED_NC(statModel<LL, PR>::theta, BMR);
+    if (!hasEstimate()) return std::numeric_limits<double>::quiet_NaN();
+    return this->log_likelihood.compute_BMD_ADDED_NC(this->getEST(), BMR);
   };
 
   double extra_riskBMDNC(double BMR) {
-    // to do check if the model has an estimate
-    // set all the fixed parameters to their value
-    return statModel<LL, PR>::log_likelihood.compute_BMD_EXTRA_NC(this->getEST(), BMR);
+    if (!hasEstimate()) return std::numeric_limits<double>::quiet_NaN();
+    return this->log_likelihood.compute_BMD_EXTRA_NC(this->getEST(), BMR);
   };
 
   Eigen::MatrixXd start_equalityOptim(Eigen::MatrixXd theta, double BMD, double BMR, bool isExtra) {
@@ -437,7 +439,7 @@ optimizationResult findMAX_W_EQUALITY(
   // file << __FUNCTION__ << " at line: " << __LINE__ << " Before optimize"<< endl;
   while (opt_iter < 2 && !good_opt) {
     opt_iter++;
-    if (opt_iter == 0)
+    if (opt_iter == 1)
       opt.set_local_optimizer((const nlopt::opt)local_opt);
     else
       opt.set_local_optimizer((const nlopt::opt)local_opt2);
@@ -694,8 +696,6 @@ std::list<Eigen::MatrixXd> fit_profileLogic(
     oR = findMAX<LL, PR>(M, start, isExtra, BMD, BMR, iter, algorithm);
 
   } catch (nlopt::roundoff_limited &exec) {
-    // TODO check to see if their is a roundoff limitation we
-    //  mark the failure and set the maximum function value to infinity.
     result(0, 0) = DBL_MAX;
     result(1, 0) = BMD;
     result(2, 0) = NLOPT_ROUNDOFF_LIMITED;

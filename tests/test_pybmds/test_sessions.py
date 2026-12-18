@@ -290,6 +290,22 @@ class TestSession:
             with pytest.raises(ValueError, match=message):
                 average.structs.execute()
 
+    @pytest.mark.parametrize("mixed_type", [False, True])
+    def test_ma_rejects_mixed_bmrs(self, cdataset3, ddataset2, mixed_type):
+        for dataset, first, second, risk in (
+            (cdataset3, Models.Power, Models.Hill, pybmds.ContinuousRiskType.RelativeDeviation),
+            (ddataset2, Models.Logistic, Models.Probit, pybmds.DichotomousRiskType.AddedRisk),
+        ):
+            session = pybmds.Session(dataset=dataset)
+            settings = {"priors": PriorClass.bayesian_loud, "bmr": 0.1}
+            session.add_model(first, settings)
+            override = {"bmr_type": risk} if mixed_type else {"bmr": 0.3}
+            session.add_model(second, {**settings, **override})
+
+            with pytest.raises(ValueError, match="same BMR type and value"):
+                session.add_model_averaging()
+            assert session.model_average is None
+
     def test_dichotomous_ma_rejects_mixed_priors(self, ddataset2):
         session = pybmds.Session(dataset=ddataset2)
         session.add_model(Models.Logistic, {"priors": PriorClass.bayesian})
@@ -1255,11 +1271,18 @@ class TestSessionPlot:
         )
         session.execute()
 
-        fig = session.plot(colorize=False)
-        ax = fig.gca()
+        # A finite negative response is valid. Only missing or nonfinite values invalidate a curve.
+        valid, blank, missing_params = session.models[:3]
+        valid.results.plotting.dr_y[-1] = -1.0
+        blank.results.plotting.dr_y[-1] = BMDS_BLANK_VALUE
+        missing_params.results.parameters.values[0] = BMDS_BLANK_VALUE
 
-        assert not any(np.all(line.get_ydata() == BMDS_BLANK_VALUE) for line in ax.lines)
-        assert not any(np.nanmin(line.get_ydata()) < 0 for line in ax.lines)
+        fig = session.plot(colorize=False)
+        curves = [line.get_ydata(orig=False) for line in fig.gca().lines]
+
+        assert any(np.array_equal(y, valid.results.plotting.dr_y) for y in curves)
+        assert not any(np.array_equal(y, missing_params.results.plotting.dr_y) for y in curves)
+        assert all(np.isfinite(y).all() and BMDS_BLANK_VALUE not in y for y in curves)
 
     @pytest.mark.mpl_image_compare
     def test_continuous_colorize(self, cdataset):

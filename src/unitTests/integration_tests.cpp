@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -200,7 +202,7 @@ void runContLoudAnalysis() {
 
   bool suffStat = true;
   int datatype = loud_datatype::l_summary;
-  bool isIncreasing = true;
+  bool isIncreasing = false;  // Automatic detection must override this for the increasing means.
   bool detectAdvDir = true;
   double alpha = 0.05;
   int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
@@ -222,9 +224,34 @@ void runContLoudAnalysis() {
 
   pythonBMDSLoud(&ma_info, &ma_res);
 
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 37.76708291, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.17348517, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.19661536, 1e-4));
+  expect_true(ma_info.pyCA.isIncreasing);
+  auto &draws = ma_res.bmd_dist;
+  expect_true(draws.size() == iter * chains);
+  const bool valid =
+      std::all_of(draws.begin(), draws.end(), [](double d) { return std::isfinite(d) && d > 0.0; });
+  expect_true(valid);
+  if (draws.empty() || !valid) return;
+  std::sort(draws.begin(), draws.end());
+
+  // Check interpolation against this run's draws. Seeded model selection and
+  // floating-point sampling can produce different draws across toolchains.
+  auto check_quantile = [&](const char *name, double q, double reported, double reference) {
+    const double index = q * (draws.size() - 1);
+    const auto lo = static_cast<size_t>(std::floor(index));
+    const auto hi = static_cast<size_t>(std::ceil(index));
+    const double expected = draws[lo] + (index - lo) * (draws[hi] - draws[lo]);
+    const auto below = std::lower_bound(draws.begin(), draws.end(), reference) - draws.begin();
+    const double rank = static_cast<double>(below) / draws.size();
+    std::cout << "Continuous LOUD " << name << " = " << reported << ", draw quantile = " << expected
+              << ", reference rank = " << rank << std::endl;
+    expect_true(essentiallyEqual(reported, expected, 1e-10));
+    // The fixed reference must still fall within half a percentile of the target.
+    expect_true(std::abs(rank - q) <= 0.005);
+  };
+  // Continuous LOUD lognormal priors use model-specific bounds.
+  check_quantile("BMD", 0.5, ma_res.bmdsRes.BMD_MA, 37.6596);
+  check_quantile("BMDL", alpha, ma_res.bmdsRes.BMDL_MA, 28.1941);
+  check_quantile("BMDU", 1.0 - alpha, ma_res.bmdsRes.BMDU_MA, 45.1682);
 }
 
 // Helper routines

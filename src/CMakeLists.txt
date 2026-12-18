@@ -72,7 +72,14 @@ target_link_libraries(bmdscore PRIVATE OpenBLAS::OpenBLAS)
 
 file (GLOB UNIT_TEST_SOURCE "${CMAKE_SOURCE_DIR}/unitTests/*.cpp")
 add_executable(unit_tests ${UNIT_TEST_SOURCE})
+enable_testing()
+add_test(NAME native_tests COMMAND unit_tests)
 target_link_libraries(unit_tests bmdscore)
+if(WIN32)
+  # Native tests also exercise internal functions outside the DLL's exported API.
+  target_sources(unit_tests PRIVATE $<TARGET_OBJECTS:bmdscore>)
+  target_link_libraries(unit_tests ${NLOPT_LIB} ${GSL_LIB} OpenBLAS::OpenBLAS)
+endif()
 
 # Enable code coverage analysis
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} --coverage -O2")
@@ -94,7 +101,7 @@ add_custom_target(coverage
 
 # Add a custom target for executing tests and generating coverage report
 add_custom_target(run_tests
-	COMMAND ./unit_tests
+	COMMAND unit_tests
 	DEPENDS unit_tests
 	WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
 	COMMENT "Running tests and generating code coverage data"
@@ -102,7 +109,7 @@ add_custom_target(run_tests
 
 # Add a custom target for executing tests, generating coverage data, and generating HTML report
 add_custom_target(run_tests_with_coverage
-	COMMAND ./unit_tests
+	COMMAND unit_tests
 	COMMAND ${CMAKE_COMMAND} -E env "LCOV_EXCL_BR_LINE=:${CMAKE_SOURCE_DIR}/unitTests/*"
     gcov -b
     ${CMAKE_SOURCE_DIR}/unitTests

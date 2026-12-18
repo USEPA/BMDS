@@ -339,6 +339,7 @@ Eigen::MatrixXd initial_slice_sampler_cpp3(
     std::function<double(Eigen::VectorXd, const Eigen::MatrixXd&)> priii, const ptr2& nonlinn
 );
 
+bool inLoudLognormalSupport(double value, const Eigen::MatrixXd& prior, int i);
 double neg_log_prior_cpp3(const Eigen::VectorXd& theta, const Eigen::MatrixXd& prior_spec);
 
 double no_priorr(const Eigen::VectorXd& theta, const Eigen::MatrixXd& prior_spec);

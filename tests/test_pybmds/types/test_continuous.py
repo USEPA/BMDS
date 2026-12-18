@@ -21,7 +21,8 @@ def test_loud_display_helpers_cover_numeric_and_text_values():
     assert _display_blank_value("value") == "value"
     assert _display_loud_summary_value(1.25) == "1.25"
     assert _display_loud_summary_value("value") == "value"
-    assert _display_loud_loglikelihood(1.25) == "-1.25"
+    assert _display_loud_loglikelihood(1.25) == "1.25"
+    assert _display_loud_loglikelihood(-1.25) == "-1.25"
     assert _display_loud_loglikelihood("value") == "value"
 
 

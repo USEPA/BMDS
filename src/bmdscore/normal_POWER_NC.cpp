@@ -25,12 +25,12 @@ int normalPOWER_BMD_NC::parameter_to_remove(contbmd TYPE) {
   switch (TYPE) {
     case CONTINUOUS_BMD_ABSOLUTE:
     case CONTINUOUS_BMD_REL_DEV:
+    case CONTINUOUS_BMD_POINT:
       return 1;  // slope
       break;
     case CONTINUOUS_BMD_STD_DEV:
       return nParms() - 1;
       break;
-    case CONTINUOUS_BMD_POINT:
     case CONTINUOUS_BMD_EXTRA:
       return 0;
       break;

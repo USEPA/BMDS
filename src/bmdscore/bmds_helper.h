@@ -668,7 +668,8 @@ void NCTR_probs(
 );
 
 double opt_nlogistic(std::vector<double> &p, struct nestedObjData *data);
-double opt_nctr(std::vector<double> &p, struct nestedObjData *data);
+bool nctr_converged(int status, double objective);
+bool opt_nctr(std::vector<double> &p, struct nestedObjData *data);
 
 double objfunc_nlogistic_ll(const std::vector<double> &p, std::vector<double> &grad, void *data);
 double objfunc_nctr_ll(const std::vector<double> &p, std::vector<double> &grad, void *data);

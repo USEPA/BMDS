@@ -344,6 +344,9 @@ class TestDichotomousMa:
             assert len(model.results.parameters.names) == len(model.results.parameters.se)
 
         for idx, model in enumerate(ma.models):
+            nll = ma.structs.result.models[idx].combinedLoudRes.ll
+            assert nll > 0
+            assert model.results.fit.loglikelihood == pytest.approx(-nll)
             assert ma.results.model_bmd_dist[idx].shape[0] == len(ma.results.bmd_dist)
             assert ma.results.model_parm_dist[idx].shape[0] == len(ma.results.bmd_dist)
             assert ma.results.model_parm_dist[idx].shape[1] == len(model.results.parameters.names)

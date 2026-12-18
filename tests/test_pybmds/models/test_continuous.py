@@ -349,6 +349,35 @@ def test_continuous_float_counts(cdataset2):
         assert pytest.approx(aic, rel=0.01) == result.fit.aic
 
 
+@pytest.mark.parametrize("disttype", [DistType.normal, DistType.normal_ncv])
+def test_power_covariance_dose_units(disttype):
+    def fit(max_dose):
+        dataset = pybmds.ContinuousDataset(
+            doses=np.linspace(0, max_dose, 5).tolist(),
+            ns=[100] * 5,
+            means=[10, 12, 19, 31, 50],
+            stdevs=[3] * 5,
+        )
+        result = continuous.Power(dataset, dict(disttype=disttype)).execute()
+        assert result.has_completed
+        return result.parameters
+
+    reference = fit(1)
+    max_dose = 200
+    scaled = fit(max_dose)
+    # Express v as the response increment v * dose**n at the highest dose.
+    # Its variance and cross-covariances must be independent of the dose units.
+    v, n = scaled.values[1:3]
+    increment = v * max_dose**n
+    assert increment == pytest.approx(reference.values[1])
+    jacobian = np.eye(len(scaled.values))
+    jacobian[1, 1] = max_dose**n
+    jacobian[1, 2] = increment * np.log(max_dose)
+    np.testing.assert_allclose(
+        jacobian @ scaled.cov @ jacobian.T, reference.cov, rtol=1e-6, atol=1e-10
+    )
+
+
 def test_variance(cdataset2):
     model = continuous.Power(cdataset2, dict(disttype=DistType.normal))
     result = model.execute()
@@ -425,6 +454,7 @@ def test_increasing_lognormal(cdataset2):
 @pytest.mark.parametrize(
     "model_class,disttype",
     [
+        (continuous.Power, DistType.normal),
         (continuous.Polynomial, DistType.normal),
         (continuous.ExponentialM3, DistType.normal),
         (continuous.ExponentialM5, DistType.normal),
@@ -443,6 +473,47 @@ def test_point_estimate(cdataset, cdataset3, model_class, disttype, increasing, 
     assert 0 < result.bmdl < result.bmd < result.bmdu < np.inf
     response = model.dr_curve(np.array([result.bmd]), result.parameters.values)
     assert response[0] == pytest.approx(target, rel=1e-5)
+
+
+@pytest.mark.parametrize(
+    "model_class,restricted",
+    [
+        (continuous.ExponentialM3, True),
+        (continuous.ExponentialM5, True),
+        (continuous.Hill, True),
+        (continuous.Polynomial, True),
+        (continuous.Power, True),
+        (continuous.Linear, False),
+        (continuous.Hill, False),
+        (continuous.Polynomial, False),
+        (continuous.Power, False),
+    ],
+)
+def test_unreachable_point_estimate(model_class, restricted):
+    dataset = pybmds.ContinuousDataset(
+        doses=[0, 50, 100, 200, 400],
+        ns=[20] * 5,
+        means=[5.26, 5.76, 6.13, 8.24, 9.23],
+        stdevs=[2.23, 1.47, 2.47, 2.24, 1.56],
+    )
+    settings = dict(
+        bmr_type=ContinuousRiskType.PointEstimate,
+        bmr=1.0,
+        is_increasing=True,
+        priors=PriorClass.frequentist_restricted
+        if restricted
+        else PriorClass.frequentist_unrestricted,
+    )
+    if model_class is continuous.Polynomial:
+        settings["degree"] = 2
+    model = model_class(dataset, settings)
+    result = model.execute()
+
+    assert not result.has_completed
+    assert model.structs.result.bmd == BMDS_BLANK_VALUE
+    assert result.bmdl == result.bmd == result.bmdu == BMDS_BLANK_VALUE
+    assert result.fit.bmd_dist.size == 0
+    assert np.isfinite(result.fit.aic) and result.fit.aic != BMDS_BLANK_VALUE
 
 
 def test_lognormal_gof_uses_log_variance():

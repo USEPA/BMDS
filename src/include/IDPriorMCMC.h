@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "cmodeldefs.h"
+#include "prior_validation.h"
 
 // IDPriorMCMC
 // Creates a class where each parameter specified is given an independent
@@ -43,15 +44,12 @@ class IDPriorMCMC {
  public:
   IDPriorMCMC(IDPriorMCMC &M) { prior_spec = M.prior_spec; }
 
-  // Binomial Prior Coinstructor
-  IDPriorMCMC(Eigen::MatrixXd tP)
-      : prior_spec(tP) {
-          // TODO: do some error checking to make sure you are passing in
-          // the correct size matrix and that the bounds make sense in relation
-          // to the mean.
-        };
+  IDPriorMCMC(const Eigen::MatrixXd &tP) { set_prior(tP); }
 
-  void set_prior(Eigen::MatrixXd tP) { prior_spec = tP; }
+  void set_prior(const Eigen::MatrixXd &tP) {
+    bmds::validate_prior(tP);
+    prior_spec = tP;
+  }
   double neg_log_prior(Eigen::MatrixXd theta);
   Eigen::MatrixXd log_prior(Eigen::MatrixXd theta);
   Eigen::MatrixXd prior_mean();
