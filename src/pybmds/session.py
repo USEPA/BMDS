@@ -598,17 +598,26 @@ class Session:
     def dll_version(self) -> str:
         return bmdscore.version()
 
-    def get_model_average_summary_for_model(self, model):
+    def _model_average_index(self, model) -> int | None:
         if self.model_average is None or not self.model_average.has_results:
             return None
+        return next (
+            (i for i, ma_model in enumerate(self.model_average.models) if ma_model is model),
+            None,
+        )
 
-        try:
-            idx = next(
-                i for i, ma_model in enumerate(self.model_average.models) if ma_model is model
-            )
-        except StopIteration:
+    def get_model_average_weights_for_model(self, model) -> tuple[float, float] | None:
+        """Return (prior, posterior) model-average weights for a model."""
+        idx= self._model_average_index(model)
+        if idx is None: 
             return None
+        results = self.model_average.results
+        return float(results.priors[idx]), float(results.posteriors[idx])
 
+    def get_model_average_summary_for_model(self, model):
+        idx = self._model_average_index(model)
+        if idx is None: 
+            return None
         return self.model_average.results.model_summary(idx, model.settings.alpha)
 
     # serializing

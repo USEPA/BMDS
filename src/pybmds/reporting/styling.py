@@ -560,18 +560,6 @@ def write_bayesian_table(report: Report, session: Session):
         bmd = results.bmd
         bmdu = results.bmdu
 
-        if session.model_average is not None and any(
-            value in (BMDS_BLANK_VALUE, -9999.0) or not np.isfinite(value)
-            for value in (bmdl, bmd, bmdu)
-        ):
-            ma_summary = session.get_model_average_summary_for_model(model)
-            if ma_summary is not None:
-                bmdl = ma_summary.bmdl
-                bmd = ma_summary.bmd
-                bmdu = ma_summary.bmdu
-                prior = ma_summary.prior
-                posterior = ma_summary.posterior
-
         write_cell(tbl.cell(idx, 3), bmdl, body)
         write_cell(tbl.cell(idx, 4), bmd, body)
         write_cell(tbl.cell(idx, 5), bmdu, body)

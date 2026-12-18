@@ -10,6 +10,70 @@ from pybmds.models import continuous
 from pybmds.types.continuous import ContinuousModelSettings, ContinuousRiskType
 
 
+@pytest.mark.parametrize(
+    "model_class,increasing,rho_min,expected",
+    [
+        (continuous.Polynomial, False, None, (53.354, 93.708, 124.505, -40.65696)),
+        (continuous.Power, False, None, (51.754, 90.798, 145.698, -40.92972)),
+        (continuous.Polynomial, False, -18, (48.712, 90.570, 122.665, -39.74225)),
+        (continuous.Power, False, -18, (46.604, 90.335, 145.433, -40.04420)),
+        (continuous.Polynomial, True, -18, (27.446, 48.932, 82.546, -83.76182)),
+        (continuous.Polynomial, False, 0, (53.354, 93.708, 124.505, -40.65696)),
+        (continuous.Power, False, 0, (51.754, 90.798, 145.698, -40.92972)),
+        (continuous.Polynomial, True, 0, (27.446, 48.932, 82.546, -83.76182)),
+    ],
+)
+def test_dcp_profile(model_class, increasing, rho_min, expected):
+    """Check 1,2-DCP fits against independent one-SD profiles with CV and both NCV rho ranges."""
+    dataset = pybmds.ContinuousDataset(
+        doses=[0, 15, 50, 150],
+        ns=[18, 16, 17, 15],
+        means=[3.2, 3.6, 3.8, 6.7] if increasing else [5.69, 5.4, 5.46, 4.54],
+        stdevs=[0.6, 0.7, 0.9, 1.7] if increasing else [0.45, 0.39, 0.39, 0.57],
+    )
+    settings = dict(
+        disttype=DistType.normal if rho_min is None else DistType.normal_ncv,
+        is_increasing=increasing,
+        priors=PriorClass.frequentist_restricted,
+    )
+    if model_class is continuous.Polynomial:
+        settings["degree"] = 3
+    model = model_class(dataset, settings)
+    if rho_min is not None:
+        model.settings.priors.get_prior("rho").min_value = rho_min
+    result = model.execute()
+    bmdl, bmd, bmdu, ll = expected
+    assert result.fit.loglikelihood == pytest.approx(ll, abs=1e-3)
+    assert result.bmd == pytest.approx(bmd, rel=0.005)
+    assert result.bmdl == pytest.approx(bmdl, abs=0.02)
+    assert result.bmdu == pytest.approx(bmdu, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        continuous.Linear,
+        continuous.Polynomial,
+        continuous.Power,
+        continuous.Hill,
+        continuous.ExponentialM3,
+        continuous.ExponentialM5,
+    ],
+)
+def test_continuous_profile_confidence_level(cdataset3, model_class):
+    """Exercise both profile crossings at 90% for every supported distribution."""
+    distributions = [DistType.normal, DistType.normal_ncv]
+    if model_class in (continuous.ExponentialM3, continuous.ExponentialM5):
+        distributions.append(DistType.log_normal)
+    for dist in distributions:
+        settings = dict(disttype=dist, is_increasing=True, alpha=0.1)
+        if model_class is continuous.Polynomial:
+            settings["degree"] = 2
+        result = model_class(cdataset3, settings).execute()
+        assert result.has_completed
+        assert 0 < result.bmdl < result.bmd < result.bmdu < np.inf, dist
+
+
 class TestPriorOverrides:
     def test_poly(self, cdataset2, negative_cdataset):
         # fmt: off
@@ -511,7 +575,6 @@ def test_decreasing_lognormal_stddev_profile(cdataset, model_class, expected):
         is_increasing=False,
     )
     result = model_class(cdataset, settings).execute()
-    # The profile bounds are interpolated from a grid with 2.5% dose steps.
     assert result.bmdl == pytest.approx(expected[0], rel=0.002)
     assert result.bmd == pytest.approx(expected[1], abs=0.005)
     assert result.bmdu == pytest.approx(expected[2], rel=0.002)
