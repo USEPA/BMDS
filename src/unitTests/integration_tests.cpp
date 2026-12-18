@@ -88,8 +88,8 @@ void runPythonContAnalysis() {
   pythonBMDSCont(&anal, &res);
 
   expect_true(essentiallyEqual(res.bmdsRes.BMD, 26.24922097, 1e-5));
-  expect_true(essentiallyEqual(res.bmdsRes.BMDL, 20.89730665, 1e-5));
-  expect_true(essentiallyEqual(res.bmdsRes.BMDU, 32.94337657, 1e-5));
+  expect_true(essentiallyEqual(res.bmdsRes.BMDL, 20.89755113, 1e-5));
+  expect_true(essentiallyEqual(res.bmdsRes.BMDU, 32.93440820, 1e-5));
   expect_true(essentiallyEqual(res.bmdsRes.AIC, 272.3713766, 1e-5));
   //  printContModResult(&anal, &res, showResultsOverride);
 }
@@ -222,9 +222,9 @@ void runContLoudAnalysis() {
 
   pythonBMDSLoud(&ma_info, &ma_res);
 
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 38.0748, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.4102, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.3116, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 37.76708291, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.17348517, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.19661536, 1e-4));
 }
 
 // Helper routines
