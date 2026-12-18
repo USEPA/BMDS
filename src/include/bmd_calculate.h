@@ -221,8 +221,8 @@ class bmd_cdf {
   }
 
   void set_prob_bounds(double true_min_p, double true_max_p) {
-    if (std::isfinite(true_min_p)) min_prob = std::max(min_prob, true_min_p);
-    if (std::isfinite(true_max_p)) max_prob = std::min(max_prob, true_max_p);
+    if (std::isfinite(true_min_p)) min_prob = (std::max)(min_prob, true_min_p);
+    if (std::isfinite(true_max_p)) max_prob = (std::min)(max_prob, true_max_p);
   }
 
   double P(double dose) {
@@ -385,9 +385,9 @@ bmd_analysis bmd_analysis_CNC(
       double dnll = result(r, 0);
       if (std::isfinite(dnll) && dnll > 0.0) {
         if (!after_max)
-          max_lower_dnll = std::max(max_lower_dnll, dnll);
+          max_lower_dnll = (std::max)(max_lower_dnll, dnll);
         else
-          max_upper_dnll = std::max(max_upper_dnll, dnll);
+          max_upper_dnll = (std::max)(max_upper_dnll, dnll);
       }
     }
     true_min_prob = 0.5 - gsl_cdf_chisq_P(2.0 * max_lower_dnll, 1.0) / 2.0;
