@@ -9837,12 +9837,11 @@ double calcNCTRCLs(
     }
 
     fa = BMDL_func_nctr(pa, xa, tol, objData);
-    if (!isLower) fa *= -1;
   }
 
   double val;  // either BMDL or BMDU
-  if (fa < 0.0) {
-    val = isLower ? BMDS_MISSING : maxDose;
+  if (fa < 0.0 || !std::isfinite(fa)) {
+    val = BMDS_MISSING;
   } else {
     val = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nctr, pb, 1.0e-14, objData);
   }
@@ -9889,12 +9888,11 @@ double calcNlogisticCLs(
     }
 
     fa = BMDL_func_nlog(pa, xa, tol, objData);
-    if (!isLower) fa *= -1;
   }
 
   double val;  // either BMDL or BMDU
-  if (fa < 0.0) {
-    val = isLower ? BMDS_MISSING : maxDose;
+  if (fa < 0.0 || !std::isfinite(fa)) {
+    val = BMDS_MISSING;
   } else {
     val = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nlog, pb, 1.0e-14, objData);
   }
@@ -9982,6 +9980,7 @@ double BMDL_func_nctr(
   ptmp[1] = ptmp[1] * pow(xmax, ptmp[4]);
 
   double retVal = opt_nctr(ptmp, objData);
+  std::cerr << "PROFILE " << D << " " << BMD_lk << " " << objData->xlk << " " << retVal << " " << ptmp[4] << std::endl;
   objData->Spec = SpecOrig;
 
   if (retVal < 0) {
