@@ -11,6 +11,7 @@
 #include "DichLogLogisticBMD_NC.h"
 #include "DichLogProbitBMD_NC.h"
 #include "DichLogisticBMD_NC.h"
+#include "DichMultistageBMD_NC.h"
 #include "DichProbitBMD_NC.h"
 #include "DichQlinearBMD_NC.h"
 #include "DichWeibullBMD_NC.h"
@@ -23,6 +24,39 @@
 #include "normal_POWER_NC.h"
 
 namespace {
+
+// Reject every gradient request so L-BFGS must fail and only SBPLX can finish.
+class FallbackMultistage : public dich_multistageNC {
+ public:
+  using dich_multistageNC::dich_multistageNC;
+  int gradient_requests = 0;
+  int evaluations_after_failure = 0;
+
+  double compute_BMD_EXTRA_NC_EQUALITY(Eigen::MatrixXd theta, double *grad, double bmd, double bmr)
+      override {
+    if (grad) {
+      ++gradient_requests;
+      throw nlopt::forced_stop();
+    }
+    if (gradient_requests) ++evaluations_after_failure;
+    return dich_multistageNC::compute_BMD_EXTRA_NC_EQUALITY(theta, grad, bmd, bmr);
+  }
+};
+
+void multistage_optimizer_fallback_test() {
+  const Eigen::MatrixXd responses{{2., 100.}, {12., 100.}, {21., 100.}};
+  const Eigen::MatrixXd doses{{0.}, {0.5}, {1.}};
+  FallbackMultistage likelihood(responses, doses, 1);
+  IDPrior prior(Eigen::MatrixXd{{0., 0., 0., -18., 18.}, {0., 0., 0., 0., 18.}});
+  dBMDModel<FallbackMultistage, IDPrior> model(likelihood, prior, {false, false}, {0., 0.});
+  const Eigen::MatrixXd start{{-4.}, {0.2}};
+  const auto fit = findMAX_W_EQUALITY(&model, start, true, 0.5, 0.1);
+  expect_true(model.log_likelihood.gradient_requests > 0);
+  expect_true(model.log_likelihood.evaluations_after_failure > 0);
+  expect_true(fit.result > 0 && fit.result < nlopt::MAXEVAL_REACHED);
+  expect_true(std::isfinite(fit.functionV));
+  expect_true(std::abs(model.equality_extra(fit.max_parms, nullptr, 0.5, 0.1)) <= 1e-4);
+}
 
 template <class Constraint, class CDF>
 void check_added_risk_bounds(
@@ -122,6 +156,7 @@ void continuous_variance_rescaling_test() {
 
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
+  multistage_optimizer_fallback_test();
   added_risk_bounds_test();
   prior_mean_shift_test<IDPrior>();
   prior_mean_shift_test<IDPriorMCMC>();

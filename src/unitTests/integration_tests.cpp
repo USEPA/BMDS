@@ -200,7 +200,7 @@ void runContLoudAnalysis() {
 
   bool suffStat = true;
   int datatype = loud_datatype::l_summary;
-  bool isIncreasing = true;
+  bool isIncreasing = false;  // Automatic detection must override this for the increasing means.
   bool detectAdvDir = true;
   double alpha = 0.05;
   int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
@@ -222,9 +222,10 @@ void runContLoudAnalysis() {
 
   pythonBMDSLoud(&ma_info, &ma_res);
 
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 38.0748, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.4102, 1e-4));
-  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.3116, 1e-4));
+  expect_true(ma_info.pyCA.isIncreasing);
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMD_MA, 37.7426, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDL_MA, 28.2099, 1e-4));
+  expect_true(essentiallyEqual(ma_res.bmdsRes.BMDU_MA, 45.1795, 1e-4));
 }
 
 // Helper routines
