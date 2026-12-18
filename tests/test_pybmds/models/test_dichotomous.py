@@ -161,13 +161,13 @@ def test_dichotomous_models(ddataset2):
     # compare bmd, bmdl, bmdu, aic values
     for Model, bmd_values, aic in [
         (dichotomous.Logistic, [69.584, 61.193, 77.945], 364.0),
-        (dichotomous.LogLogistic, [68.361, 59.795, 76.012], 365.0),
+        (dichotomous.LogLogistic, [68.178, 59.795, 77.666], 365.0),
         (dichotomous.Probit, [66.883, 58.333, 75.368], 362.1),
-        (dichotomous.LogProbit, [66.149, 58.684, 73.16], 366.3),
-        (dichotomous.Gamma, [66.061, 57.639, 73.716], 361.6),
+        (dichotomous.LogProbit, [66.145, 58.681, 78.854], 366.3),
+        (dichotomous.Gamma, [66.037, 57.639, 74.623], 361.6),
         (dichotomous.QuantalLinear, [17.679, 15.645, 20.062], 425.6),
         (dichotomous.Weibull, [64.26, 55.219, 72.815], 358.4),
-        (dichotomous.DichotomousHill, [68.178, 59.795, 75.999], 364.0),
+        (dichotomous.DichotomousHill, [68.178, 59.795, 77.666], 364.0),
     ]:
         model = Model(ddataset2)
         result = model.execute()

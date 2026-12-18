@@ -20,3 +20,4 @@ void bridge_sample_test();
 void additional_cont_calcs_test();
 void additional_dicho_calcs_test();
 void dicho_constraint_gradients_test();
+void dicho_profile_bmdu_test();
