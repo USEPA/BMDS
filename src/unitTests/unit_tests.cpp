@@ -2449,13 +2449,7 @@ void dicho_profile_bmdu_test() {
   const std::vector<double> d1_Y{0, 5, 30, 65, 90};
   const std::vector<double> d1_n{100, 100, 100, 100, 100};
   // Column-major 3x5 uniform priors: [type, p1, p2, lb, ub]
-  const std::vector<double> prior_3parm{
-      0, 0, 0,
-      0, 0, 0,
-      0, 0, 0,
-      -18, -18, 0.0001,
-      18, 18, 18
-  };
+  const std::vector<double> prior_3parm{0, 0, 0, 0, 0, 0, 0, 0, 0, -18, -18, 0.0001, 18, 18, 18};
 
   // 1. Log-Probit (D1, Extra Risk, BMR = 0.10): BMDU ~ 78.8538 (previously 73.153)
   {
@@ -2481,13 +2475,8 @@ void dicho_profile_bmdu_test() {
   {
     const std::vector<double> hb_Y{44, 52, 70, 86, 95};
     // Column-major 4x5 uniform priors for Dichotomous Hill (g, v, a, b)
-    const std::vector<double> prior_hill{
-        0, 0, 0, 0,
-        0, 0, 0, 0,
-        0, 0, 0, 0,
-        -18, -18, -18, 1e-08,
-        18, 18, 18, 18
-    };
+    const std::vector<double> prior_hill{0, 0, 0,   0,   0,   0,     0,  0,  0,  0,
+                                         0, 0, -18, -18, -18, 1e-08, 18, 18, 18, 18};
     auto res = run_dicho(dich_model::d_hill, d1_doses, hb_Y, d1_n, prior_hill, 4, 2, 0.50);
     expect_true(res.bmdsRes.validResult);
     expect_true(essentiallyEqual(res.bmdsRes.BMD, 219.737, 1e-3));
@@ -2495,4 +2484,3 @@ void dicho_profile_bmdu_test() {
     expect_true(res.bmdsRes.BMDU == BMDS_MISSING);
   }
 }
-
