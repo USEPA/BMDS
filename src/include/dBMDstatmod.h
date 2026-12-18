@@ -437,7 +437,7 @@ optimizationResult findMAX_W_EQUALITY(
   // file << __FUNCTION__ << " at line: " << __LINE__ << " Before optimize"<< endl;
   while (opt_iter < 2 && !good_opt) {
     opt_iter++;
-    if (opt_iter == 0)
+    if (opt_iter == 1)
       opt.set_local_optimizer((const nlopt::opt)local_opt);
     else
       opt.set_local_optimizer((const nlopt::opt)local_opt2);
