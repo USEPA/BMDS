@@ -285,6 +285,35 @@ def test_continuous_float_counts(cdataset2):
         assert pytest.approx(aic, rel=0.01) == result.fit.aic
 
 
+@pytest.mark.parametrize("disttype", [DistType.normal, DistType.normal_ncv])
+def test_power_covariance_dose_units(disttype):
+    def fit(max_dose):
+        dataset = pybmds.ContinuousDataset(
+            doses=np.linspace(0, max_dose, 5).tolist(),
+            ns=[100] * 5,
+            means=[10, 12, 19, 31, 50],
+            stdevs=[3] * 5,
+        )
+        result = continuous.Power(dataset, dict(disttype=disttype)).execute()
+        assert result.has_completed
+        return result.parameters
+
+    reference = fit(1)
+    max_dose = 200
+    scaled = fit(max_dose)
+    # Express v as the response increment v * dose**n at the highest dose.
+    # Its variance and cross-covariances must be independent of the dose units.
+    v, n = scaled.values[1:3]
+    increment = v * max_dose**n
+    assert increment == pytest.approx(reference.values[1])
+    jacobian = np.eye(len(scaled.values))
+    jacobian[1, 1] = max_dose**n
+    jacobian[1, 2] = increment * np.log(max_dose)
+    np.testing.assert_allclose(
+        jacobian @ scaled.cov @ jacobian.T, reference.cov, rtol=1e-6, atol=1e-10
+    )
+
+
 def test_variance(cdataset2):
     model = continuous.Power(cdataset2, dict(disttype=DistType.normal))
     result = model.execute()

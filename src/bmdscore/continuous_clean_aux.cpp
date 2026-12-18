@@ -276,12 +276,10 @@ Eigen::MatrixXd rescale_cov_matrix(
       break;
     case cont_model::power:
 
-      parms(0, 0) *= bkground;
-      parms(1, 0) *= bkground * pow(1 / max_dose, parms(2, 0));
       scaleMatrix(0, 0) = bkground;
       scaleMatrix(1, 1) = bkground * pow(1 / max_dose, parms(2, 0));
-      scaleMatrix(1, 2) =
-          bkground * parms(1, 0) * log(1 / max_dose) * pow(1 / max_dose, parms(2, 0));
+      // d(beta_reported)/d(power) = -beta_reported * log(max_dose).
+      scaleMatrix(1, 2) = -parms(1, 0) * scaleMatrix(1, 1) * log(max_dose);
       COV = scaleMatrix * COV * scaleMatrix.transpose();
       break;
     case cont_model::polynomial:
