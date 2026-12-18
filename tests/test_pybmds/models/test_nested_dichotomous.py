@@ -27,6 +27,76 @@ def w4b_dataset(max_dose):
     )
 
 
+@pytest.mark.parametrize(
+    "doses, counts, logistic_limits, nctr_limits, bootstrap_p",
+    [
+        (
+            [0, 1, 2],
+            [1, 3, 8],
+            (0.528932, 0.770063, 1.035002),
+            (0.436237, 0.714071, 1.042618),
+            0.8884,
+        ),
+        (
+            [0, 10, 100],
+            [1, 2, 9],
+            (4.755453, 9.368696, 80.868729),
+            (4.146100, 9.160300, 85.400335),
+            0.7066,
+        ),
+    ],
+)
+@pytest.mark.parametrize("model", [nested_dichotomous.NestedLogistic, nested_dichotomous.Nctr])
+def test_nested_binomial_references(
+    model, doses, counts, logistic_limits, nctr_limits, bootstrap_p
+):
+    # NB8: without covariates or correlation, three free parameters fit the
+    # three group proportions exactly. Each group has five litters of ten.
+    observed = [count + delta for count in counts for delta in (-1, -1, 0, 1, 1)]
+    dataset = NestedDichotomousDataset(
+        doses=np.repeat(doses, 5).tolist(),
+        litter_ns=[10] * 15,
+        litter_covariates=[10] * 15,
+        incidences=observed,
+    )
+    settings = dict(
+        bmr=0.1,
+        bootstrap_seed=1,
+        bootstrap_n=3,
+        bootstrap_iterations=1000,
+        litter_specific_covariate=LitterSpecificCovariate.Unused,
+        intralitter_correlation=IntralitterCorrelation.Zero,
+    )
+    result = model(dataset, settings=settings).execute()
+    assert result.has_completed
+
+    # Solve for the power and dose coefficient using the two positive doses.
+    rates = np.array(counts) / 10
+    extra = (rates[1:] - rates[0]) / (1 - rates[0])
+    logistic = model is nested_dichotomous.NestedLogistic
+    effect = extra / (1 - extra) if logistic else -np.log1p(-extra)
+    power = np.log(effect[1] / effect[0]) / np.log(doses[2] / doses[1])
+    coefficient = effect[0] / doses[1] ** power
+    a = rates[0] if logistic else -np.log1p(-rates[0])
+    b = np.log(coefficient) if logistic else coefficient
+    assert result.parameters == pytest.approx([a, b, 0, 0, power, 0, 0, 0], rel=1e-4, abs=1e-6)
+    # Independent SciPy binomial profiles at a 1.352772 log-likelihood drop.
+    limits = logistic_limits if logistic else nctr_limits
+    assert (result.bmdl, result.bmd, result.bmdu) == pytest.approx(limits, abs=0.005)
+
+    p = np.repeat(rates, 5)
+    y = np.array(observed)
+    ll = np.sum(y * np.log(p) + (10 - y) * np.log1p(-p))
+    assert result.ll == pytest.approx(ll, abs=1e-5)
+    assert result.aic == pytest.approx(2 * 3 - 2 * ll, abs=1e-5)
+    assert result.litter.estimated_probabilities == pytest.approx(p, abs=1e-5)
+    chi_squared = np.sum((y - 10 * p) ** 2 / (10 * p * (1 - p)))
+    assert result.chi_squared == pytest.approx(chi_squared, abs=0.001)
+    # NumPy binomial simulation (seed 42, 100,000 replicates). Allow Monte
+    # Carlo variation in the 3,000 combined BMDS replicates.
+    assert result.bootstrap.p_value[-1] == pytest.approx(bootstrap_p, abs=0.04)
+
+
 class TestNestedLogistic:
     @pytest.mark.parametrize("risk", [RiskType.ExtraRisk, RiskType.AddedRisk])
     def test_dose_units(self, risk):
@@ -167,7 +237,9 @@ class TestNestedLogistic:
         analysis = nested_dichotomous.NestedLogistic(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
-        assert result.bmd > 0
+        assert (result.bmdl, result.bmd, result.bmdu) == pytest.approx(
+            (4.501323, 6.326703, 15.750654), abs=0.005
+        )
 
     def test_count_all_parameters_on_boundary(self, nd_dataset4):
         # simulate a very linear dataset
