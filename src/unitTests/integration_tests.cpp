@@ -90,8 +90,8 @@ void runPythonContAnalysis() {
   pythonBMDSCont(&anal, &res);
 
   expect_true(essentiallyEqual(res.bmdsRes.BMD, 26.24922097, 1e-5));
-  expect_true(essentiallyEqual(res.bmdsRes.BMDL, 20.89730665, 1e-5));
-  expect_true(essentiallyEqual(res.bmdsRes.BMDU, 32.94337657, 1e-5));
+  expect_true(essentiallyEqual(res.bmdsRes.BMDL, 20.89755113, 1e-5));
+  expect_true(essentiallyEqual(res.bmdsRes.BMDU, 32.93440820, 1e-5));
   expect_true(essentiallyEqual(res.bmdsRes.AIC, 272.3713766, 1e-5));
   //  printContModResult(&anal, &res, showResultsOverride);
 }

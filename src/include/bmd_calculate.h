@@ -221,8 +221,8 @@ class bmd_cdf {
   }
 
   void set_prob_bounds(double true_min_p, double true_max_p) {
-    if (std::isfinite(true_min_p)) min_prob = std::max(min_prob, true_min_p);
-    if (std::isfinite(true_max_p)) max_prob = std::min(max_prob, true_max_p);
+    if (std::isfinite(true_min_p)) min_prob = (std::max)(min_prob, true_min_p);
+    if (std::isfinite(true_max_p)) max_prob = (std::min)(max_prob, true_max_p);
   }
 
   double P(double dose) {
@@ -342,19 +342,35 @@ bmd_analysis bmd_analysis_CNC(
   double true_max_prob = 1.0;
 
   if (!std::isinf(BMD) && !std::isnan(BMD)) {
-    int i = 0;
-    do {
+    const bool refine_profile = (prior.prior_spec.col(0).array() == iid_mle).all();
+    const double target = gsl_cdf_chisq_Pinv(1.0 - 2 * alpha, 1) / 2.0;
+    constexpr int max_attempts = 5;
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+      Eigen::MatrixXd better;
       result = profile_cBMDNC<LL, PR>(
-          &model, BMDType, BMD, BMRF, tail_prob, step_size,
-          (gsl_cdf_chisq_Pinv(1.0 - 2 * alpha, 1) + 0.1) /
-              2.0,  // the plus 0.1 is to go slightly beyond
-          isIncreasing
+          &model, BMDType, BMD, BMRF, tail_prob, step_size, target, isIncreasing, refine_profile,
+          better
       );
-      // if we have too few rows we decrease
-      // the step size
-      if (result.rows() <= 5) step_size *= 0.5;
-      i++;
-    } while (result.rows() <= 5 && !(i > 4));
+      if (better.size() == 0) {
+        if (result.rows() > 5) break;
+        step_size *= 0.5;
+        continue;
+      }
+
+      // A constrained fit beat the MLE. Discard this profile before probability conversion.
+      result.resize(0, 3);
+      if (attempt + 1 == max_attempts) break;
+      auto retry = findMAP<LL, PR>(&model, better);
+      if (retry.result > 0 && retry.result < nlopt::MAXEVAL_REACHED &&
+          std::isfinite(retry.functionV) && retry.functionV < OptRes.functionV) {
+        OptRes = retry;
+        BMD = model.returnBMD(BMDType, BMRF, tail_prob);
+        if (!std::isfinite(BMD) || BMD <= 0) break;
+      } else {
+        model.setEST(OptRes.max_parms);
+        step_size *= 0.5;
+      }
+    }
 
     // Compute true raw probability bounds before convertresult_to_probs()
     // applies its +1e-4 monotonicity ramp on flat asymptotes.
@@ -369,9 +385,9 @@ bmd_analysis bmd_analysis_CNC(
       double dnll = result(r, 0);
       if (std::isfinite(dnll) && dnll > 0.0) {
         if (!after_max)
-          max_lower_dnll = std::max(max_lower_dnll, dnll);
+          max_lower_dnll = (std::max)(max_lower_dnll, dnll);
         else
-          max_upper_dnll = std::max(max_upper_dnll, dnll);
+          max_upper_dnll = (std::max)(max_upper_dnll, dnll);
       }
     }
     true_min_prob = 0.5 - gsl_cdf_chisq_P(2.0 * max_lower_dnll, 1.0) / 2.0;
