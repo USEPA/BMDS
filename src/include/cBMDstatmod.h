@@ -753,15 +753,17 @@ Eigen::MatrixXd profile_cBMDNC(
 
     for (int i = 0; i < 300 && std::abs(drop) < totalChange; ++i) {
       const double next = dose * (1 + direction * BMDchange);
-      if (!std::isfinite(next)) break;
+      if (!std::isfinite(next) || next == dose) break;
       oR = solve_profile_step(parms, next);
       const double next_drop = oR.functionV - MAP_LIKE;
+      if (!std::isfinite(next_drop)) break;
 
       // Refine the bracket using the nearby fit before converting to probabilities.
       if (refine_profile && !better.size() && drop < target && next_drop > target) {
         double inside = dose, outside = next;
         for (int j = 0; j < 24; ++j) {
           const double mid = (inside + outside) / 2;
+          if (mid == inside || mid == outside) break;
           auto trial = solve_profile_step(parms, mid);
           const double error = trial.functionV - MAP_LIKE - target;
           if (!std::isfinite(error) || better.size()) return Eigen::MatrixXd(0, 3);
