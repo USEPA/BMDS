@@ -138,7 +138,7 @@ double cBMDModel<LL, PR>::equality_constraint(
 
   if (grad != NULL) {
     Eigen::MatrixXd GRAD =
-        this->log_likelihood.eqConst_gradient(theta, BMDType, BMD, BMRF, true, advP);
+        this->log_likelihood.eqConst_gradient(theta, BMDType, BMD, BMRF, isInc, advP);
     for (int i = 0; i < theta.rows(); i++) grad[i] = GRAD(i, 0);
   }
   double returnV = 0.0;
@@ -351,10 +351,7 @@ optimizationResult cfindMAX_W_EQUALITY(
       good_opt = false;
       // cout << "Exception!!" << endl;
     }
-    if (result > 5) {  // Either 5 =
-      // cout << "I am here:" <<  endl;
-      good_opt = false;
-    }
+    if (result <= 0 || result >= nlopt::MAXEVAL_REACHED) good_opt = false;
   }
   /*
   Eigen::Map<Eigen::MatrixXd> z(x.data(), M->nParms(), 1);
@@ -721,21 +718,26 @@ Eigen::MatrixXd profile_cBMDNC(
                     M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob
                 )
               : cfindMAX_W_BOUND<LL, PR>(M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob);
+      if (cur.result <= 0 || cur.result >= nlopt::MAXEVAL_REACHED ||
+          !std::isfinite(cur.functionV) || !cur.max_parms.allFinite() ||
+          (cur.max_parms.array() < lb.array()).any() ||
+          (cur.max_parms.array() > ub.array()).any()) {
+        continue;
+      }
+      // Check the reconstructed parameters against the same tolerance as NLopt.
+      const double residual =
+          M->equality_constraint(cur.max_parms, nullptr, BMDType, cand_bmd, BMRF, tail_prob);
+      if (!std::isfinite(residual) || std::abs(residual) > 1e-4) continue;
+      cur.functionV = M->negPenLike(cur.max_parms);
       if (std::isfinite(cur.functionV) &&
           (!std::isfinite(best_res.functionV) || cur.functionV < best_res.functionV)) {
         best_res = cur;
       }
     }
     // Keep the best feasible restart point from either side of the profile.
-    if (refine_profile && best_res.functionV < best_like - 1e-6 && best_res.result > 0 &&
-        best_res.result < nlopt::MAXEVAL_REACHED &&
-        (best_res.max_parms.array() >= lb.array()).all() &&
-        (best_res.max_parms.array() <= ub.array()).all()) {
-      double value = M->negPenLike(best_res.max_parms);
-      if (value < best_like - 1e-6) {
-        best_like = value;
-        better = best_res.max_parms;
-      }
+    if (refine_profile && best_res.functionV < best_like - 1e-6) {
+      best_like = best_res.functionV;
+      better = best_res.max_parms;
     }
     return best_res;
   };

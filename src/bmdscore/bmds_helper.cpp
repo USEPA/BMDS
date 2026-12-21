@@ -668,12 +668,17 @@ double getclmt(
   opt.set_lower_bounds(lb);
   opt.set_upper_bounds(ub);
 
-  // A point on the likelihood contour may still be short of the optimum.
-  // Restart SLSQP from its solution once and keep the more extreme valid bound.
+  // Keep the most extreme feasible bound across the initial fit and restarts.
   double minf = 0.0;
   std::vector<double> no_grad;
   double best = std::numeric_limits<double>::quiet_NaN();
-  for (int attempt = 0; attempt < 2; ++attempt) {
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (attempt == 2) {
+      // SLSQP can stall at zero coefficients even after polishing its solution.
+      // Restart from the MLE slightly inside the nonnegative parameter bounds.
+      x[0] = log(Dose);
+      for (size_t i = 0; i < xParms.size(); ++i) x[i + 1] = (std::max)(xParms[i], 1e-6);
+    }
     try {
       opt.optimize(x, minf);
     } catch (nlopt::roundoff_limited &) {
@@ -7424,7 +7429,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
   auto fitFullModel = [&](std::vector<double> reduced, std::vector<double> legacy, double scale) {
     objData.tol = 1e-12;
     const bool logistic = pyAnal->model == nlogistic;
-    const double initialLL = logistic ? -Nlogist_lk(reduced, &objData) : -NCTR_lk(reduced, &objData);
+    const double initialLL =
+        logistic ? -Nlogist_lk(reduced, &objData) : -NCTR_lk(reduced, &objData);
     double bestLL = -std::numeric_limits<double>::infinity();
     auto tryFit = [&](std::vector<double> &candidate) {
       if (!fitNested(candidate, objData)) return;
@@ -9773,7 +9779,9 @@ double round_to(double value, double precision) {
 }
 
 // Brent's bracketed zero finder for nested profile likelihoods.
-static double zeroin_nested(double ax, double bx, double tol, const std::function<double(double)> &f) {
+static double zeroin_nested(
+    double ax, double bx, double tol, const std::function<double(double)> &f
+) {
   double a, b, c; /* Abscissae, descr. see above	*/
   double fa;      /* f(a)				*/
   double fb;      /* f(b)				*/

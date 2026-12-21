@@ -18,8 +18,8 @@
 
 #  include <cmath>
 
-#  include "statmod.h"
 #  include "gradient.h"
+#  include "statmod.h"
 #  ifdef R_COMPILATION
 // necessary things to run in R
 #    include <R.h>
@@ -620,8 +620,10 @@ optimizationResult findMAX(
 
   opt.set_lower_bounds(lb);
   opt.set_upper_bounds(ub);
-  opt.set_ftol_rel(1e-6);
-  opt.set_xtol_rel(1e-6);
+  // The cutoff depends on a small difference between two log likelihoods.
+  // Resolve the profile even when a slope is at its restriction.
+  opt.set_ftol_rel(1e-10);
+  opt.set_xtol_rel(1e-8);
 
   opt.set_maxeval(iter);
 
