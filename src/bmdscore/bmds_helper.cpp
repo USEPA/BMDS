@@ -610,28 +610,6 @@ double getclmt(
     x[i + 1] = xParms[i];
   }
 
-  std::vector<double> lb(x.size());
-  std::vector<double> ub(x.size());
-
-  // calculate the values that will correspond to '0' and 'infinity' in BMD calcs
-  double lminbmd = log(DBL_MIN) - log(maxDose);
-  lb[0] = lminbmd;  // BMD lower limit
-  for (int i = 1; i < x.size(); i++) {
-    lb[i] = 0.0;  // beta min value
-  }
-
-  ub[0] = log(maxDose);
-  for (size_t i = 1; i < x.size(); i++) {
-    ub[i] = 1e8;  // beta max value
-  }
-
-  if (isBMDL) {
-    ub[0] = log(Dose);
-  } else {
-    lb[0] = log(Dose);
-  }
-
-  //   //constraint data
   struct msComboEq eq1;
   eq1.bmr = bmr;
   eq1.nT = nT;
@@ -641,7 +619,6 @@ double getclmt(
   ineq1.nT = nT;
   ineq1.target = target;
 
-  // for (int i = 0; i < pyRes->selectedModelIndex.size(); i++) {
   for (int i = 0; i < nT; i++) {
     int selIndex = pyRes->selectedModelIndex[i];
     std::vector<double> scaledDose = pyAnal->models[i][selIndex].doses;
@@ -655,46 +632,66 @@ double getclmt(
   ineq1.nObs = pyAnal->n;
   ineq1.degree = degree;
 
+  // At a fixed dose the extra-risk constraint is linear in the coefficients.
+  // Profile the negative log likelihood there. Jointly optimizing dose and
+  // coefficients can stop at a feasible but non-extreme point on the contour.
   nlopt::opt opt(nlopt::LD_SLSQP, x.size());
-  if (isBMDL) {
-    opt.set_min_objective(objfunc_bmdl, NULL);
-  } else {
-    opt.set_min_objective(objfunc_bmdu, NULL);
-  }
-  opt.add_equality_constraint(myEqualityConstraint, &eq1, 1e-8);
-  opt.add_inequality_constraint(myInequalityConstraint1, &ineq1, 1e-8);
-  opt.set_xtol_rel(1e-8);
-  opt.set_maxeval(100000);
-  opt.set_lower_bounds(lb);
-  opt.set_upper_bounds(ub);
+  opt.set_min_objective(myInequalityConstraint1, &ineq1);
+  opt.add_equality_constraint(myEqualityConstraint, &eq1, 1e-10);
+  opt.set_xtol_rel(1e-10);
+  opt.set_maxeval(1000);
+  std::vector<double> lb(x.size(), 0.0), ub(x.size(), 1e8), no_grad;
+  const double missing = std::numeric_limits<double>::quiet_NaN();
 
-  // Keep the most extreme feasible bound across the initial fit and restarts.
-  double minf = 0.0;
-  std::vector<double> no_grad;
-  double best = std::numeric_limits<double>::quiet_NaN();
-  for (int attempt = 0; attempt < 3; ++attempt) {
-    if (attempt == 2) {
-      // SLSQP can stall at zero coefficients even after polishing its solution.
-      // Restart from the MLE slightly inside the nonnegative parameter bounds.
-      x[0] = log(Dose);
-      for (size_t i = 0; i < xParms.size(); ++i) x[i + 1] = (std::max)(xParms[i], 1e-6);
+  // Keep the last fit inside the interval as a warm start. Rescaling each
+  // slope by (old dose / new dose)^j preserves its contribution to extra risk.
+  double inside = x[0];
+  double insideLoss = missing;
+  double outside = inside;
+  double step = isBMDL ? -0.25 : 0.25;
+  bool bracketed = false;
+  for (int iteration = 0; iteration < 80; ++iteration) {
+    const double trial = bracketed ? (inside + outside) / 2 : inside + step;
+    if (!std::isfinite(exp(trial)) || exp(trial) == 0) return missing;
+    std::vector<double> fit = x;
+    fit[0] = trial;
+    size_t offset = 1;
+    for (int deg : degree) {
+      for (int j = 1; j <= deg; ++j) fit[offset + j] *= exp(j * (inside - trial));
+      offset += deg + 1;
     }
+    lb[0] = ub[0] = trial;
+    opt.set_lower_bounds(lb);
+    opt.set_upper_bounds(ub);
+    double loss = missing;
     try {
-      opt.optimize(x, minf);
+      if (opt.optimize(fit, loss) >= nlopt::MAXEVAL_REACHED) return missing;
     } catch (nlopt::roundoff_limited &) {
-      // Check the last iterate against both targets below.
-    } catch (std::exception &e) {
-      std::cout << "nlopt failed: " << e.what() << std::endl;
-      break;
+      // Validate the final iterate below.
+    } catch (const std::exception &) {
+      return missing;
     }
-    if (std::isfinite(x[0]) && std::abs(myEqualityConstraint(x, no_grad, &eq1)) <= 1e-5 &&
-        std::abs(myInequalityConstraint1(x, no_grad, &ineq1)) <= 1e-5) {
-      if (!std::isfinite(best) || (isBMDL ? x[0] < best : x[0] > best)) {
-        best = x[0];
-      }
+    loss = myInequalityConstraint1(fit, no_grad, &ineq1);
+    const double riskError = myEqualityConstraint(fit, no_grad, &eq1);
+    if (!std::isfinite(loss) || !std::isfinite(riskError) || std::abs(riskError) > 1e-8) {
+      return missing;
+    }
+    if (std::abs(loss) <= 1e-8) return trial;
+    if (loss > 0) {
+      outside = trial;
+      bracketed = true;
+    } else {
+      inside = trial;
+      insideLoss = loss;
+      x.swap(fit);
+      if (!bracketed) step *= 2;
+    }
+    // A narrow bracket alone can also result from a stalled profile fit.
+    if (bracketed && std::abs(outside - inside) < 1e-9 && std::abs(insideLoss) <= 1e-5) {
+      return inside;
     }
   }
-  return best;
+  return missing;
 }
 
 /*****************************************************************
@@ -978,7 +975,7 @@ double myEqualityConstraint(const std::vector<double> &x, std::vector<double> &g
   msComboEq *d = reinterpret_cast<msComboEq *>(data);
   double bmr = d->bmr;
   int nT = d->nT;
-  std::vector<int> degree = d->degree;
+  const auto &degree = d->degree;
 
   double D = exp(x[0]);
   int iIndex = x.size() - 1;
@@ -1033,11 +1030,11 @@ double myInequalityConstraint1(
   msComboInEq *d = reinterpret_cast<msComboInEq *>(data);
   double target = d->target;
   int nT = d->nT;
-  std::vector<int> nObs = d->nObs;
-  std::vector<int> degree = d->degree;
-  std::vector<std::vector<double>> doses = d->doses;
-  std::vector<std::vector<double>> Y = d->Y;
-  std::vector<std::vector<double>> n_group = d->n_group;
+  const auto &nObs = d->nObs;
+  const auto &degree = d->degree;
+  const auto &doses = d->doses;
+  const auto &Y = d->Y;
+  const auto &n_group = d->n_group;
 
   int m = nT;
   int iOffset = 1;
