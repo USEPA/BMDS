@@ -16,6 +16,80 @@ from pybmds.types.nested_dichotomous import (
 )
 
 
+@pytest.mark.parametrize("model", [nested_dichotomous.NestedLogistic, nested_dichotomous.Nctr])
+def test_nested_full_fit_preserves_steep_response(model):
+    # Nested_datasets.csv case 4. Resetting the slope gave a BMD of 4.89e13.
+    # fmt: off
+    dataset = NestedDichotomousDataset(
+        doses=[0] * 13 + [1] * 11 + [3] * 13 + [5] * 17,
+        litter_ns=[
+            17, 14, 9, 10, 12, 10, 10, 11, 10, 6, 7, 7, 15,
+            14, 10, 13, 12, 11, 12, 14, 15, 12, 11, 12,
+            12, 14, 12, 11, 13, 13, 12, 11, 12, 14, 9, 12, 9,
+            17, 13, 10, 12, 10, 8, 10, 4, 9, 9, 6, 4, 7, 13, 10, 13, 11,
+        ],
+        incidences=[
+            3, 2, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+            2, 2, 2, 2, 2, 2, 2, 3, 2, 3, 2,
+            4, 2, 4, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2,
+            17, 9, 8, 12, 10, 8, 10, 4, 6, 9, 5, 4, 7, 3, 7, 10, 4,
+        ],
+        litter_covariates=[
+            31.9, 29.2, 25.3, 26.3, 26.7, 27.8, 25.7, 27.5, 28.9, 27.4, 27.1, 26.0, 30.2,
+            28.9, 26.4, 24.9, 24.2, 26.9, 24.2, 26.9, 28.1, 30.6, 26.1, 29.3,
+            31.1, 28.1, 24.3, 25.6, 25.3, 27.0, 26.8, 26.7, 26.3, 26.8, 26.7, 26.8, 30.9,
+            30.1, 26.2, 25.6, 24.9, 25.5, 26.1, 25.7, 26.8, 28.1, 27.4, 25.2, 26.4, 26.0, 26.2, 27.5, 28.6, 25.5,
+        ],
+    )
+    # fmt: on
+    settings = dict(
+        bmr_type=RiskType.AddedRisk,
+        bmr=0.1,
+        bootstrap_seed=417,
+        intralitter_correlation=IntralitterCorrelation.Estimate,
+    )
+    reduced = model(
+        dataset, settings=dict(settings, litter_specific_covariate=LitterSpecificCovariate.Unused)
+    ).execute()
+    full = model(
+        dataset,
+        settings=dict(settings, litter_specific_covariate=LitterSpecificCovariate.OverallMean),
+    ).execute()
+    assert reduced.has_completed and full.has_completed
+    assert full.ll >= reduced.ll - 1e-8
+    assert 0 < full.bmdl < full.bmd < full.bmdu
+    assert 3 < full.bmd < 5
+
+
+@pytest.mark.parametrize(
+    "model, limits",
+    [
+        (nested_dichotomous.NestedLogistic, (236.755411, 590.914242)),
+        (nested_dichotomous.Nctr, (237.036440, 573.525060)),
+    ],
+)
+def test_nested_profile_crossings(model, limits):
+    # Case 6 collapses to three binomial groups without litter effects.
+    # Independently profiling background and power gives these 95% limits.
+    sizes = [88] * 4 + [89, 89, 90, 90] + [75, 76, 76, 76]
+    dataset = NestedDichotomousDataset(
+        doses=[0] * 4 + [100] * 4 + [250] * 4,
+        litter_ns=sizes,
+        incidences=[2] * 4 + [4, 4, 4, 5] + [7, 7, 7, 8],
+        litter_covariates=sizes,
+    )
+    settings = dict(
+        bmr=0.1,
+        bootstrap_seed=1,
+        bootstrap_iterations=10,
+        litter_specific_covariate=LitterSpecificCovariate.Unused,
+        intralitter_correlation=IntralitterCorrelation.Zero,
+    )
+    result = model(dataset, settings=settings).execute()
+    assert result.has_completed
+    assert (result.bmdl, result.bmdu) == pytest.approx(limits, abs=0.005)
+
+
 def w4b_dataset(max_dose):
     # W4b weak-response example
     sizes = [10, 13, 9, 12, 11, 14, 8, 12, 10, 13, 9, 11, 12, 10, 14, 9, 13, 11]
@@ -222,10 +296,10 @@ class TestNestedLogistic:
         analysis = nested_dichotomous.NestedLogistic(nd_dataset4, settings=dict(bootstrap_seed=1))
         result = analysis.execute()
         assert result.has_completed is True
-        assert result.bmd == pytest.approx(6.324730, abs=0.005)
-        assert result.bmdl == pytest.approx(4.491577, abs=0.005)
+        assert result.bmd == pytest.approx(6.134767, abs=0.005)
+        assert result.bmdl == pytest.approx(4.567964, abs=0.005)
         # Independent beta-binomial profile at a 1.352772 drop from the fitted LL.
-        assert result.bmdu == pytest.approx(15.77351, abs=0.005)
+        assert result.bmdu == pytest.approx(14.92184, abs=0.005)
         text = analysis.text()
         assert len(text) > 0
 
@@ -238,7 +312,7 @@ class TestNestedLogistic:
         result = analysis.execute()
         assert result.has_completed is True
         assert (result.bmdl, result.bmd, result.bmdu) == pytest.approx(
-            (4.501323, 6.326703, 15.750654), abs=0.005
+            (4.572279, 6.143959, 14.959072), abs=0.005
         )
 
     def test_count_all_parameters_on_boundary(self, nd_dataset4):
@@ -362,7 +436,7 @@ class TestNctr:
 
 @pytest.mark.parametrize(
     "model_class, expected_bmdu",
-    [(nested_dichotomous.Nctr, 26.33202), (nested_dichotomous.NestedLogistic, 26.09892)],
+    [(nested_dichotomous.Nctr, 26.33202), (nested_dichotomous.NestedLogistic, 25.02705)],
 )
 def test_upper_bound_at_ten_percent_extra_risk(nd_dataset4, model_class, expected_bmdu):
     # Refit the constrained beta-binomial likelihood independently with SciPy SLSQP
