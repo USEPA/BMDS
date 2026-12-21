@@ -126,6 +126,8 @@ class statModel {
     return thetaX;
   };
 
+  virtual bool hasWideVarianceParam() const { return false; }
+
   Eigen::MatrixXd returnX() { return log_likelihood.returnX(); }
 
  public:
@@ -716,19 +718,20 @@ optimizationResult findMAP(
   run_local_cascade(x, 0.0);
 
   // 2. Targeted multi-start probes for wide negative-to-positive parameters (e.g., rho in [-18,
-  // 18])
-  // excluding the final variance intercept parameter (alpha).
-  std::vector<double> base_x = std::isfinite(best_minf) ? best_x : x;
-  for (int i = 0; i < M->nParms() - 1; i++) {
-    if (!M->isFixed[i] && std::isfinite(lb[i]) && std::isfinite(ub[i]) && lb[i] <= -10.0 &&
-        ub[i] >= 10.0) {
-      std::vector<double> probe_neg = base_x;
-      probe_neg[i] = 0.5 * lb[i];
-      run_local_cascade(probe_neg, 1e-6);
+  // 18]) on continuous models only, excluding the final variance intercept parameter (alpha).
+  if (M->hasWideVarianceParam()) {
+    std::vector<double> base_x = std::isfinite(best_minf) ? best_x : x;
+    for (int i = 0; i < M->nParms() - 1; i++) {
+      if (!M->isFixed[i] && std::isfinite(lb[i]) && std::isfinite(ub[i]) && lb[i] <= -10.0 &&
+          ub[i] >= 10.0) {
+        std::vector<double> probe_neg = base_x;
+        probe_neg[i] = 0.5 * lb[i];
+        run_local_cascade(probe_neg, 1e-6);
 
-      std::vector<double> probe_pos = base_x;
-      probe_pos[i] = 0.5 * ub[i];
-      run_local_cascade(probe_pos, 1e-6);
+        std::vector<double> probe_pos = base_x;
+        probe_pos[i] = 0.5 * ub[i];
+        run_local_cascade(probe_pos, 1e-6);
+      }
     }
   }
 
