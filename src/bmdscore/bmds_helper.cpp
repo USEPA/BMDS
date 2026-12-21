@@ -327,10 +327,14 @@ void collect_dichoMA_bmd_values(
     quantMA[i - distSize / 2] = res->bmd_dist[i];
   }
 
-  //  calculate MA quantiles
-  BMDSres->BMD_MA = findQuantileVals(quantMA, valMA, distSize / 2, 0.50);
-  BMDSres->BMDL_MA = findQuantileVals(quantMA, valMA, distSize / 2, alpha);
-  BMDSres->BMDU_MA = findQuantileVals(quantMA, valMA, distSize / 2, 1.0 - alpha);
+  // An unresolved grid point must not be used to bracket a quantile.
+  auto ma_quantile = [&](double target) {
+    const double dose = findQuantileVals(quantMA, valMA, distSize / 2, target);
+    return std::isfinite(dose) ? dose : BMDS_MISSING;
+  };
+  BMDSres->BMD_MA = ma_quantile(0.50);
+  BMDSres->BMDL_MA = ma_quantile(alpha);
+  BMDSres->BMDU_MA = ma_quantile(1.0 - alpha);
 
   // calculate individual model quantiles
   for (int j = 0; j < anal->nmodels; j++) {

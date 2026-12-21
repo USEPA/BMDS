@@ -26,6 +26,60 @@
 
 namespace {
 
+void dichotomous_ma_tail_test() {
+  constexpr int n = 200;
+  // The first model supports only the 10th through 75th percentiles.
+  std::vector<double> partial(2 * n), full(2 * n), mixture(2 * n);
+  for (int i = 0; i < n; ++i) {
+    partial[i] = i < 20 ? 0.0 : i > 150 ? INFINITY : double(i);
+    full[i] = i;
+    partial[n + i] = full[n + i] = double(i) / n;
+  }
+  partial[30] = partial[29];
+  const auto original = partial;
+  dichotomous_model_result a{}, b{};
+  a.dist_numE = b.dist_numE = n;
+  a.bmd_dist = partial.data();
+  b.bmd_dist = full.data();
+  dichotomous_model_result *models[] = {&a, &b};
+  double weights[] = {0.5, 0.5};
+  dichotomousMA_result result{2, models, n, weights, mixture.data()};
+  build_dichotomous_ma_cdf(&result);
+  expect_true(partial == original);
+  expect_true(mixture[0] == 0 && mixture[n] == 0);
+  expect_true(weights[0] == 0.5 && weights[1] == 0.5);
+  expect_true(std::isnan(mixture[19]) && std::isnan(mixture[n + 19]));
+  expect_true(std::isnan(mixture[151]) && std::isnan(mixture[n + 151]));
+  for (int i : {20, 30, 100, 150}) {
+    expect_true(std::abs(mixture[n + i] - double(i) / n) < 1e-10);
+  }
+  dichotomousMA_analysis analysis{};
+  analysis.nmodels = 2;
+  BMDSMA_results summary{};
+  summary.BMD.resize(2);
+  summary.BMDL.resize(2);
+  summary.BMDU.resize(2);
+  collect_dichoMA_bmd_values(&analysis, &result, &summary, 0.05);
+  expect_true(summary.BMDL_MA == BMDS_MISSING && summary.BMDU_MA == BMDS_MISSING);
+  expect_true(std::abs(summary.BMD_MA - 100.0) < 1e-10);
+
+  // A small unresolved contribution can be narrower than one probability step.
+  weights[0] = 0.01;
+  weights[1] = 0.99;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::abs(mixture[n + 10] - (0.99 * 0.05 + 0.01 * 0.05)) < 1e-10);
+  expect_true(std::abs(mixture[n + 190] - (0.99 * 0.95 + 0.01 * 0.875)) < 1e-10);
+
+  // A missing profile has unknown probability, not zero probability.
+  for (int i = 0; i < n; ++i) partial[i] = 0.0;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::isnan(mixture[n + 100]));
+  weights[0] = 0.0;
+  weights[1] = 1.0;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::abs(mixture[n + 100] - 0.5) < 1e-10);
+}
+
 // Reject every gradient request so L-BFGS must fail and only SBPLX can finish.
 class FallbackMultistage : public dich_multistageNC {
  public:
@@ -278,6 +332,7 @@ void nctr_convergence_test() {
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
   nctr_convergence_test();
+  dichotomous_ma_tail_test();
   multistage_optimizer_fallback_test();
   dichotomous_estimate_test();
   added_risk_bounds_test();
