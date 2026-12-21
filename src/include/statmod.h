@@ -126,6 +126,8 @@ class statModel {
     return thetaX;
   };
 
+  virtual bool hasWideVarianceParam() const { return false; }
+
   Eigen::MatrixXd returnX() { return log_likelihood.returnX(); }
 
  public:
@@ -629,137 +631,122 @@ optimizationResult findMAP(
     }
   }
 
-  int yy = x.size();
-
   for (int i = 0; i < M->nParms(); i++) {
     if (!isnormal(x[i])) {
       x[i] = 0;
     }
   }
 
-  double minf;
-  nlopt::result result = nlopt::FAILURE;
   double best_minf = std::numeric_limits<double>::infinity();
   std::vector<double> best_x = x;
+  nlopt::result best_result = nlopt::FAILURE;
 
-  std::vector<double> init(x.size());
-  // for (int i = 0; i < x.size(); i++) init[i] = 1e-4;
-  //  set up a bunch of differnt plausible optimizers in case of failure
-  //  the first one is mainly to get a better idea of a starting value
-  //  though it often converges to the optimum.
-  nlopt::opt opt1(nlopt::LN_SBPLX, M->nParms());
-  nlopt::opt opt3(nlopt::LD_LBFGS, M->nParms());
-  nlopt::opt opt2(nlopt::LN_BOBYQA, M->nParms());
+  // Helper to run the local optimizer cascade from a given starting vector
+  auto run_local_cascade = [&](std::vector<double> x_init, double improvement_tol) {
+    nlopt::opt opt1(nlopt::LN_SBPLX, M->nParms());
+    nlopt::opt opt2(nlopt::LN_BOBYQA, M->nParms());
+    nlopt::opt opt3(nlopt::LD_LBFGS, M->nParms());
+    nlopt::opt opt4(nlopt::LN_COBYLA, M->nParms());
+    nlopt::opt opt5(nlopt::LD_SLSQP, M->nParms());
 
-  nlopt::opt opt4(nlopt::LN_COBYLA, M->nParms());
-  nlopt::opt opt5(nlopt::LD_SLSQP, M->nParms());
+    nlopt::opt *opt_ptr;
+    nlopt::result res = nlopt::FAILURE;
+    double minf = std::numeric_limits<double>::infinity();
 
-  nlopt::opt *opt_ptr;
+    for (int opt_iter = 0; opt_iter <= 4; opt_iter++) {
+      for (int i = 0; i < M->nParms(); i++) {
+        if (x_init[i] < lb[i])
+          x_init[i] = lb[i];
+        else if (x_init[i] > ub[i])
+          x_init[i] = ub[i];
+      }
 
-  int opt_iter;
-  // look at 5 optimization algorithms :-)
-  int start_iter = 0;  //(OPTIM_USE_SUBPLX & flags)?0:1;
+      switch (opt_iter) {
+        case 0:
+          opt_ptr = &opt1;
+          opt_ptr->set_maxeval(1200);
+          break;
+        case 1:
+          opt_ptr = &opt2;
+          opt_ptr->set_maxeval(5000);
+          break;
+        case 2:
+          opt_ptr = &opt3;
+          opt_ptr->set_maxeval(5000);
+          break;
+        case 3:
+          opt_ptr = &opt4;
+          opt_ptr->set_maxeval(5000);
+          break;
+        default:
+          opt_ptr = &opt5;
+          opt_ptr->set_maxeval(5000);
+          break;
+      }
 
-  for (opt_iter = start_iter; opt_iter <= 4; opt_iter++) {
-    // Ensure that starting values are within bounds
-    for (int i = 0; i < M->nParms(); i++) {
-      double temp = x[i];
-      if (temp < lb[i])
-        temp = lb[i];
-      else if (temp > ub[i])
-        temp = ub[i];
-      x[i] = temp;
-    }  // end for
+      opt_ptr->set_lower_bounds(lb);
+      opt_ptr->set_upper_bounds(ub);
+      opt_ptr->set_xtol_rel(1e-9);
+      opt_ptr->set_min_objective(neg_pen_likelihood<LL, PR>, M);
 
-    switch (opt_iter) {
-      case 0:
-        opt_ptr = &opt1;
-        opt_ptr->set_maxeval(1200);
-        break;
-      case 1:
-        opt_ptr = &opt2;
-        opt_ptr->set_maxeval(5000);
-        break;
-      case 2:
-        opt_ptr = &opt3;
-        opt_ptr->set_maxeval(5000);
-        break;
-      case 3:
-        opt_ptr = &opt4;
-        opt_ptr->set_maxeval(5000);
-        break;
-      default:
-        opt_ptr = &opt5;
-        opt_ptr->set_maxeval(5000);
-        break;
+      try {
+        res = opt_ptr->optimize(x_init, minf);
+        if (std::isfinite(minf) && minf < best_minf - improvement_tol) {
+          best_minf = minf;
+          best_x = x_init;
+          best_result = res;
+        }
+
+        if (opt_iter >= 2 && res > 0 && res < 5) {
+          opt_iter = 10;
+        }
+      } catch (const std::invalid_argument &exc) {
+        DEBUG_LOG(file, "opt_iter= " << opt_iter << ", error: invalid arg: " << exc.what());
+      } catch (nlopt::roundoff_limited &exec) {
+        DEBUG_LOG(file, "opt_iter= " << opt_iter << ", error: roundoff_limited");
+      } catch (nlopt::forced_stop &exec) {
+        DEBUG_LOG(file, "opt_iter= " << opt_iter << ", error: forced_stop");
+      } catch (const std::exception &exc) {
+        DEBUG_LOG(file, "opt_iter= " << opt_iter << ", general error: " << exc.what());
+      } catch (...) {
+      }
+      DEBUG_CLOSE_LOG(file);
     }
+  };
 
-    opt_ptr->set_lower_bounds(lb);
-    opt_ptr->set_upper_bounds(ub);
-    // opt_ptr->set_ftol_rel(1e-8);
-    opt_ptr->set_xtol_rel(1e-9);
-    // opt_ptr->set_initial_step(1e-3);
-    opt_ptr->set_min_objective(neg_pen_likelihood<LL, PR>, M);
+  // 1. Primary optimization from GA / prior start
+  run_local_cascade(x, 0.0);
 
-    ////////////////////////////////////////////////
-    //////////////////////////////////////////////
-    // set the start distance to a size
-    // nlopt's default options suck
-    ///////////////////////////////////////////////
+  // 2. Targeted multi-start probes for wide negative-to-positive parameters (e.g., rho in [-18,
+  // 18]) on continuous models only, excluding the final variance intercept parameter (alpha).
+  if (M->hasWideVarianceParam()) {
+    std::vector<double> base_x = std::isfinite(best_minf) ? best_x : x;
+    for (int i = 0; i < M->nParms() - 1; i++) {
+      if (!M->isFixed[i] && std::isfinite(lb[i]) && std::isfinite(ub[i]) && lb[i] <= -10.0 &&
+          ub[i] >= 10.0) {
+        std::vector<double> probe_neg = base_x;
+        probe_neg[i] = 0.5 * lb[i];
+        run_local_cascade(probe_neg, 1e-6);
 
-    try {
-      result = opt_ptr->optimize(x, minf);
-      if (std::isfinite(minf) && minf < best_minf) {
-        best_minf = minf;
-        best_x = x;
+        std::vector<double> probe_pos = base_x;
+        probe_pos[i] = 0.5 * ub[i];
+        run_local_cascade(probe_pos, 1e-6);
       }
-      // note even if it doesn't converge the x will be updated
-      // to the best value the optimizer ever had, which will allow
-      // the next optimizer to carry on.
-
-      // Run through SBPLX (0) , BOBYQA (1), and L-BFGS gradient polish (2) before exiting
-      if (opt_iter >= 2 && result > 0 && result < 5) {
-        opt_iter = 10;  // if it made it here it will break the loop
-      }
-
-    }  // try
-    catch (const std::invalid_argument &exc) {
-      DEBUG_LOG(file, "opt_iter= " << opt_iter << ", error: invalid arg: " << exc.what());
-
-    }  // catch
-    catch (nlopt::roundoff_limited &exec) {
-      DEBUG_LOG(file, "opt_iter= " << opt_iter << ", error: roundoff_limited");
-      //  cout << "bogo" << endl;
-    }  // catch
-    catch (nlopt::forced_stop &exec) {
-      DEBUG_LOG(file, "opt_iter= " << opt_iter << ", error: forced_stop");
-      //  cout << "there" << endl;
-    }  // catch
-    catch (const std::exception &exc) {
-      DEBUG_LOG(file, "opt_iter= " << opt_iter << ", general error: " << exc.what());
-      // cout << "???" << endl;
-    } catch (...) {
-    }  // catch
-
-    DEBUG_CLOSE_LOG(file);
-  }  // for opt_iter
+    }
+  }
 
   if (std::isfinite(best_minf)) {
     x = best_x;
-    minf = best_minf;
+    oR.result = best_result;
+    oR.functionV = best_minf;
+  } else {
+    oR.result = best_result;
+    oR.functionV = std::numeric_limits<double>::quiet_NaN();
   }
 
   Eigen::Map<Eigen::MatrixXd> d(x.data(), M->nParms(), 1);
-  oR.result = result;
-  oR.functionV = minf;
   oR.max_parms = d;
-  // cout << "Result Opt:" << result << "\n---\n"<< endl << d ;
-
   M->setEST(d);
-
-  if (result < 0) {
-    // cerr << __FUNCTION__ << " at line: " << __LINE__ << " result= " << result << endl;
-  }
 
   return oR;
 }
