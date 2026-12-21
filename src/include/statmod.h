@@ -717,8 +717,9 @@ optimizationResult findMAP(
 
   // 2. Targeted multi-start probes for wide negative-to-positive parameters (e.g., rho in [-18,
   // 18])
+  // excluding the final variance intercept parameter (alpha).
   std::vector<double> base_x = std::isfinite(best_minf) ? best_x : x;
-  for (int i = 0; i < M->nParms(); i++) {
+  for (int i = 0; i < M->nParms() - 1; i++) {
     if (!M->isFixed[i] && std::isfinite(lb[i]) && std::isfinite(ub[i]) && lb[i] <= -10.0 &&
         ub[i] >= 10.0) {
       std::vector<double> probe_neg = base_x;
