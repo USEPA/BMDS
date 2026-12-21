@@ -39,6 +39,8 @@ class cBMDModel : public statModel<LL, PR> {
 
   bool isIncreasing() { return isInc; }
 
+  bool hasWideVarianceParam() const override { return true; }
+
   int type_of_profile(contbmd TYPE) { return this->log_likelihood.type_of_profile(TYPE); };
 
   int parameter_to_remove(contbmd TYPE) { return this->log_likelihood.parameter_to_remove(TYPE); };
