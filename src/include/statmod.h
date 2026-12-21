@@ -640,7 +640,7 @@ optimizationResult findMAP(
   nlopt::result best_result = nlopt::FAILURE;
 
   // Helper to run the local optimizer cascade from a given starting vector
-  auto run_local_cascade = [&](std::vector<double> x_init) {
+  auto run_local_cascade = [&](std::vector<double> x_init, double improvement_tol) {
     nlopt::opt opt1(nlopt::LN_SBPLX, M->nParms());
     nlopt::opt opt2(nlopt::LN_BOBYQA, M->nParms());
     nlopt::opt opt3(nlopt::LD_LBFGS, M->nParms());
@@ -689,7 +689,7 @@ optimizationResult findMAP(
 
       try {
         res = opt_ptr->optimize(x_init, minf);
-        if (std::isfinite(minf) && minf < best_minf) {
+        if (std::isfinite(minf) && minf < best_minf - improvement_tol) {
           best_minf = minf;
           best_x = x_init;
           best_result = res;
@@ -713,7 +713,7 @@ optimizationResult findMAP(
   };
 
   // 1. Primary optimization from GA / prior start
-  run_local_cascade(x);
+  run_local_cascade(x, 0.0);
 
   // 2. Targeted multi-start probes for wide negative-to-positive parameters (e.g., rho in [-18,
   // 18])
@@ -723,11 +723,11 @@ optimizationResult findMAP(
         ub[i] >= 10.0) {
       std::vector<double> probe_neg = base_x;
       probe_neg[i] = 0.5 * lb[i];
-      run_local_cascade(probe_neg);
+      run_local_cascade(probe_neg, 1e-6);
 
       std::vector<double> probe_pos = base_x;
       probe_pos[i] = 0.5 * ub[i];
-      run_local_cascade(probe_pos);
+      run_local_cascade(probe_pos, 1e-6);
     }
   }
 
