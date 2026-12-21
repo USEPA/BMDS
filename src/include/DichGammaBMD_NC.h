@@ -43,6 +43,8 @@
 #  include <gsl/gsl_test.h>
 #  include <gsl/gsl_vector.h>
 
+#  include <stdexcept>
+
 #  include "binomModels.h"
 #  include "log_likelihoods.h"
 
@@ -145,137 +147,46 @@ class dich_gammaModelNC : public binomialBMD {
   // defaults to false
   bool fixedNC_BMDformula() { return true; }
 
+  // At fixed dose, the required rate increases with shape. Use the same
+  // risk definition for bracketing and bisection, including added risk.
+  std::vector<double> fixRateConstraint(
+      const Eigen::MatrixXd& theta, double BMD, double BMR, bool isExtra, double bound, bool lower
+  ) {
+    const double g = GAMMA_G(theta(0, 0));
+    const double risk = isExtra ? BMR : BMR / (1.0 - g);
+    if (!(risk > 0 && risk < 1 && BMD > 0 && bound > 0)) {
+      throw std::domain_error("Invalid Gamma rate constraint");
+    }
+
+    // Compare the CDF at the rate bound instead of repeatedly inverting it.
+    // The CDF decreases as shape increases.
+    auto below = [&](double shape) { return gsl_cdf_gamma_P(bound * BMD, shape, 1.0) > risk; };
+    double lo = 0.0;
+    double hi = theta(1, 0);
+    for (int i = 0; i < 64 && below(hi); ++i) hi *= 2.0;
+    if (below(hi)) throw std::domain_error("Could not bracket Gamma shape");
+    for (int i = 0; i < 64; ++i) {
+      const double mid = (lo + hi) * 0.5;
+      if (mid == lo || mid == hi) break;
+      if (below(mid)) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return {theta(0, 0), lower ? hi : lo};
+  }
+
   std::vector<double> fixConstraintLB(
       Eigen::MatrixXd theta, double BMD, double BMR, bool isExtra, double lb
   ) {
-    std::vector<double> x(theta.rows());
-    double g = GAMMA_G(theta(0, 0));
-    double a = GAMMA_A(theta(1, 0));
-    double temp_a = a;
-    double upper, lower;
-    double Z, temp;
-    if (isExtra) {
-      Z = GAMMA_EXTRA_Z(g, a, BMR);
-      temp = Z / BMD + fabs(lb - Z / BMD) * 1.01;  // define a beta that is "within" the constraints
-      x[0] = theta(0, 0);
-
-      while (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD < 0) {
-        temp_a *= .95;
-      }
-
-      upper = temp_a;
-      temp_a = a;
-      while (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD > 0) {
-        temp_a *= 1.05;
-      }
-      lower = temp_a;
-      temp_a = 0.5 * (upper + lower);
-
-      while (fabs(temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD) > 1e-2) {
-        if (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD < 0) {
-          lower = temp_a;
-        } else {
-          upper = temp_a;
-        }
-        temp_a = 0.5 * (upper + lower);
-      }
-      x[1] = temp_a;
-    } else {
-      Z = GAMMA_ADDED_Z(g, a, BMR);
-      temp = Z / BMD + fabs(lb - Z / BMD) * 1.01;  // define a beta that is "within" the constraints
-      x[0] = theta(0, 0);
-
-      while (temp - GAMMA_ADDED_Z(g, temp_a, BMR) / BMD < 0) {
-        temp_a *= .95;
-      }
-
-      upper = temp_a;
-      temp_a = a;
-      while (temp - GAMMA_ADDED_Z(g, temp_a, BMR) / BMD > 0) {
-        temp_a *= 1.05;
-      }
-      lower = temp_a;
-      temp_a = 0.5 * (upper + lower);
-
-      while (fabs(temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD) > 1e-2) {
-        if (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD < 0) {
-          lower = temp_a;
-        } else {
-          upper = temp_a;
-        }
-        temp_a = 0.5 * (upper + lower);
-      }
-      x[1] = temp_a;
-    }
-    return x;
+    return fixRateConstraint(theta, BMD, BMR, isExtra, lb, true);
   }
 
   std::vector<double> fixConstraintUB(
       Eigen::MatrixXd theta, double BMD, double BMR, bool isExtra, double ub
   ) {
-    std::vector<double> x(theta.rows());
-    double g = GAMMA_G(theta(0, 0));
-    double a = GAMMA_A(theta(1, 0));
-    double temp_a = a;
-
-    double upper, lower;
-    double Z, temp;
-    if (isExtra) {
-      Z = GAMMA_EXTRA_Z(g, a, BMR);
-      temp = Z / BMD - fabs(ub - Z / BMD) * 1.01;  // define a beta that is "within" the constraints
-      x[0] = theta(0, 0);
-      // set up a zero in procedure to get a good alpha estimate
-
-      while (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD < 0) {
-        temp_a *= .95;
-      }
-
-      upper = temp_a;
-      temp_a = a;
-      while (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD > 0) {
-        temp_a *= 1.05;
-      }
-      lower = temp_a;
-      temp_a = 0.5 * (upper + lower);
-
-      while (fabs(temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD) > 1e-2) {
-        if (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD < 0) {
-          lower = temp_a;
-        } else {
-          upper = temp_a;
-        }
-        temp_a = 0.5 * (upper + lower);
-      }
-      x[1] = temp_a;
-    } else {
-      Z = GAMMA_ADDED_Z(g, a, BMR);
-      temp = Z / BMD - fabs(ub - Z / BMD) * 1.01;  // define a beta that is "within" the constraints
-      x[0] = theta(0, 0);
-      // set up a zero in procedure to get a good alpha estimate
-
-      while (temp - GAMMA_ADDED_Z(g, temp_a, BMR) / BMD < 0) {
-        temp_a *= .95;
-      }
-
-      upper = temp_a;
-      temp_a = a;
-      while (temp - GAMMA_ADDED_Z(g, temp_a, BMR) / BMD > 0) {
-        temp_a *= 1.05;
-      }
-      lower = temp_a;
-      temp_a = 0.5 * (upper + lower);
-
-      while (fabs(temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD) > 1e-2) {
-        if (temp - GAMMA_EXTRA_Z(g, temp_a, BMR) / BMD < 0) {
-          lower = temp_a;
-        } else {
-          upper = temp_a;
-        }
-        temp_a = 0.5 * (upper + lower);
-      }
-      x[1] = temp_a;
-    }
-    return x;
+    return fixRateConstraint(theta, BMD, BMR, isExtra, ub, false);
   }
 
   Eigen::MatrixXd beta_BMD_AddedNC(Eigen::MatrixXd theta, double BMD, double BMR) {

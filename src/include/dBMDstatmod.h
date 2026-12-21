@@ -19,6 +19,7 @@
 #  include <cmath>
 
 #  include "statmod.h"
+#  include "gradient.h"
 #  ifdef R_COMPILATION
 // necessary things to run in R
 #    include <R.h>
@@ -206,30 +207,16 @@ double DICHOTOMOUS_BMD_neg_pen_likelihood(unsigned n, const double *b, double *g
   Eigen::MatrixXd theta(n, 1);
   for (int i = 0; i < n; i++) theta(i, 0) = b[i];
 
-  if (model->isExtra) {
-    theta = model->sm->bmdExtraNC_equals(theta, model->cBMD, model->BMR);
-  } else {
-    theta = model->sm->bmdAddedNC_equals(theta, model->cBMD, model->BMR);
-  }
-  // if an optimizer is called that needs a gradient we calculate
-  // it using the finite difference gradient
-  if (grad) {
-    Eigen::MatrixXd mgrad = model->sm->gradient(theta);
-
-    int rp = model->sm->removedParameter();
-    // Copy over the bounds minus the "extra parameter"
-    int j = 0;
-    for (int i = 0; i < model->sm->nParms(); i++) {
-      if (i != rp) {
-        grad[j] = mgrad(i, 0);
-        j++;
-      }
-    }
-  }
-
-  double rV = model->sm->negPenLike(theta);
-  // cout << rV << endl;
-  return rV;
+  // Differentiate the profile objective, including the dependence of the
+  // eliminated parameter on the remaining parameters at this dose.
+  auto objective = [&](Eigen::MatrixXd reduced, void *) {
+    Eigen::MatrixXd full = model->isExtra
+                               ? model->sm->bmdExtraNC_equals(reduced, model->cBMD, model->BMR)
+                               : model->sm->bmdAddedNC_equals(reduced, model->cBMD, model->BMR);
+    return model->sm->negPenLike(full);
+  };
+  if (grad) gradient(theta, grad, nullptr, objective);
+  return objective(theta, nullptr);
 }
 
 /////////////////////////////////////////////////////////////////
@@ -788,7 +775,9 @@ Eigen::MatrixXd profile_BMDNC(
   const Eigen::MatrixXd ub = M->parmUB();
   const int rp = M->removedParameter();
 
-  double max_dose = X.maxCoeff();
+  // Only the dose column determines the search limit. Multistage stores
+  // dose in its first column, followed by powers of dose.
+  const double max_dose = X.col(M->fixedNC_BMDformula() ? X.cols() - 1 : 0).maxCoeff();
 
   double MAP_LIKE = M->negPenLike(parms);
   Eigen::MatrixXd ret1(3, 1), fParms;
@@ -836,6 +825,12 @@ Eigen::MatrixXd profile_BMDNC(
       Eigen::MatrixXd r_info = *it++;
       Eigen::MatrixXd r_mParms = *it++;
       Eigen::MatrixXd r_cParms = *it;
+      if (M->fixedNC_BMDformula() &&
+          (!r_cParms.allFinite() || (r_cParms.array() < lb.array() - 1e-7).any() ||
+           (r_cParms.array() > ub.array() + 1e-7).any() ||
+           M->BMR_CONSTRAINT(r_cParms, nullptr, BMR, isExtra) > 1e-7)) {
+        return;
+      }
       if (std::isfinite(r_info(0, 0)) && r_info(0, 0) < best_ret(0, 0)) {
         best_ret = r_info;
         cur_parms = r_mParms;
@@ -852,56 +847,41 @@ Eigen::MatrixXd profile_BMDNC(
     }
 
     if (use_second_opinion) {
-      // Polish from the best COBYLA point (or warm-start if COBYLA failed) with LD_MMA
-      Eigen::MatrixXd mma_start = found_valid ? cur_parms : cands.front();
+      // Polish from the best COBYLA point (or warm-start if COBYLA failed) with SLSQP
+      Eigen::MatrixXd retry_start = found_valid ? cur_parms : cands.front();
       std::list<Eigen::MatrixXd> t2 =
-          fit_profileLogic<LL, PR>(M, mma_start, isExtra, target_bmd, BMR, 250, nlopt::LD_MMA);
+          fit_profileLogic<LL, PR>(M, retry_start, isExtra, target_bmd, BMR, 250, nlopt::LD_SLSQP);
       accept_if_better(t2);
     }
 
     return found_valid;
   };
 
-  double CLIKE = MAP_LIKE;
-  int max_iters = 0;
-  double CBMD = BMD * (1.0 - BMDchange);
-  double PLIKE = CLIKE;
-
-  ret1(0, 0) = PLIKE;
-  ret1(1, 0) = BMD;
-  ret1(2, 0) = 666;
+  ret1 << MAP_LIKE, BMD, 666;
   CL.push_front(ret1);
 
-  // Step downward for BMDL
-  while (fabs(MAP_LIKE - CLIKE) < totalChange && max_iters < 500 && CBMD > 1e-8) {
-    bool ok = solve_profile_step(parms, fParms, CBMD, true, ret1);
-    CLIKE = ret1(0, 0);
-    PLIKE = CLIKE;
-    CBMD *= 1 - BMDchange;
-    CL.push_front(ret1);
-    max_iters++;
-    if (!ok) {
-      break;
-    }
-  }
+  for (int direction : {-1, 1}) {
+    const bool lower = direction < 0;
+    parms = M->getEST();
+    double dose = BMD;
+    double last = round(1e4 * MAP_LIKE);
+    for (int i = 0; i < (lower ? 500 : 200); ++i) {
+      dose *= 1.0 + direction * BMDchange;
+      if (lower ? dose <= 1e-8 : dose >= 2.5 * max_dose) break;
+      if (!solve_profile_step(parms, fParms, dose, lower || robust, ret1)) break;
 
-  CLIKE = MAP_LIKE;
-  CBMD = BMD * (1.0 + BMDchange);
-  int max_iters2 = 0;
-  parms = M->getEST();
-
-  // Step upward for BMDU (stop when 2.5x greater than max administered dose)
-  while (max_iters2 < 200 && CBMD < 2.5 * max_dose && fabs(MAP_LIKE - CLIKE) < totalChange) {
-    bool ok = solve_profile_step(parms, fParms, CBMD, robust, ret1);
-    CLIKE = ret1(0, 0);
-    PLIKE = CLIKE;
-    CBMD *= 1 + BMDchange;
-    if (!ok) {
-      break;
-    } else {
-      CL.push_back(ret1);
+      // A better fit than the reference is not a likelihood cutoff. Keep
+      // only increasing drops at the precision used by the CDF below.
+      const double value = round(1e4 * ret1(0, 0));
+      if (value < round(1e4 * MAP_LIKE)) break;
+      if (value <= last) continue;
+      last = value;
+      if (lower)
+        CL.push_front(ret1);
+      else
+        CL.push_back(ret1);
+      if (ret1(0, 0) - MAP_LIKE >= totalChange) break;
     }
-    max_iters2++;
   }
 
   // Take the lists and put them in one big
