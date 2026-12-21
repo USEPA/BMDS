@@ -635,9 +635,9 @@ optimizationResult findMAP(
     }
   }
 
-  nlopt::result result = nlopt::FAILURE;
   double best_minf = std::numeric_limits<double>::infinity();
   std::vector<double> best_x = x;
+  nlopt::result best_result = nlopt::FAILURE;
 
   // Helper to run the local optimizer cascade from a given starting vector
   auto run_local_cascade = [&](std::vector<double> x_init) {
@@ -712,17 +712,37 @@ optimizationResult findMAP(
     }
   };
 
-  Eigen::Map<Eigen::MatrixXd> d(x.data(), M->nParms(), 1);
-  oR.result = result;
-  oR.functionV = minf;
-  oR.max_parms = d;
-  // cout << "Result Opt:" << result << "\n---\n"<< endl << d ;
+  // 1. Primary optimization from GA / prior start
+  run_local_cascade(x);
 
-  M->setEST(d);
+  // 2. Targeted multi-start probes for wide negative-to-positive parameters (e.g., rho in [-18,
+  // 18])
+  std::vector<double> base_x = std::isfinite(best_minf) ? best_x : x;
+  for (int i = 0; i < M->nParms(); i++) {
+    if (!M->isFixed[i] && std::isfinite(lb[i]) && std::isfinite(ub[i]) && lb[i] <= -10.0 &&
+        ub[i] >= 10.0) {
+      std::vector<double> probe_neg = base_x;
+      probe_neg[i] = 0.5 * lb[i];
+      run_local_cascade(probe_neg);
 
-  if (result < 0) {
-    // cerr << __FUNCTION__ << " at line: " << __LINE__ << " result= " << result << endl;
+      std::vector<double> probe_pos = base_x;
+      probe_pos[i] = 0.5 * ub[i];
+      run_local_cascade(probe_pos);
+    }
   }
+
+  if (std::isfinite(best_minf)) {
+    x = best_x;
+    oR.result = best_result;
+    oR.functionV = best_minf;
+  } else {
+    oR.result = best_result;
+    oR.functionV = std::numeric_limits<double>::quiet_NaN();
+  }
+
+  Eigen::Map<Eigen::MatrixXd> d(x.data(), M->nParms(), 1);
+  oR.max_parms = d;
+  M->setEST(d);
 
   return oR;
 }
