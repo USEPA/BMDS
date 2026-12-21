@@ -668,29 +668,28 @@ double getclmt(
   opt.set_lower_bounds(lb);
   opt.set_upper_bounds(ub);
 
+  // A point on the likelihood contour may still be short of the optimum.
+  // Restart SLSQP from its solution once and keep the more extreme valid bound.
   double minf = 0.0;
-  nlopt::result result = nlopt::FAILURE;
-  try {
-    result = opt.optimize(x, minf);
-  } catch (nlopt::roundoff_limited &) {
-    std::vector<double> dummy_grad;
-    double eq_err = std::fabs(myEqualityConstraint(x, dummy_grad, &eq1));
-    double ineq_err = myInequalityConstraint1(x, dummy_grad, &ineq1);
-    if (std::isfinite(x[0]) && eq_err <= 1e-5 && ineq_err <= 1e-5) {
-      result = nlopt::ROUNDOFF_LIMITED;  // accept feasible point
-    } else {
-      return std::numeric_limits<double>::quiet_NaN();
+  std::vector<double> no_grad;
+  double best = std::numeric_limits<double>::quiet_NaN();
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    try {
+      opt.optimize(x, minf);
+    } catch (nlopt::roundoff_limited &) {
+      // Check the last iterate against both targets below.
+    } catch (std::exception &e) {
+      std::cout << "nlopt failed: " << e.what() << std::endl;
+      break;
     }
-  } catch (std::exception &e) {
-    std::cout << "nlopt failed: " << e.what() << std::endl;
-    return std::numeric_limits<double>::quiet_NaN();
+    if (std::isfinite(x[0]) && std::abs(myEqualityConstraint(x, no_grad, &eq1)) <= 1e-5 &&
+        std::abs(myInequalityConstraint1(x, no_grad, &ineq1)) <= 1e-5) {
+      if (!std::isfinite(best) || (isBMDL ? x[0] < best : x[0] > best)) {
+        best = x[0];
+      }
+    }
   }
-
-  if (result < 0) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-
-  return x[0];
+  return best;
 }
 
 /*****************************************************************
@@ -995,6 +994,7 @@ double myEqualityConstraint(const std::vector<double> &x, std::vector<double> &g
 
     iIndex = 1;
     for (int k = 0; k < nT; k++) {
+      grad[iIndex] = 0.0;  // Background does not contribute to extra risk.
       iIndex++;
       grad[iIndex] = D;
       for (int j = 2; j <= degree[k]; j++) {
