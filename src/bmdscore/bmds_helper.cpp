@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <functional>
 #include <iomanip>
 #include <numeric>
 // #include <cmath>
@@ -326,10 +327,14 @@ void collect_dichoMA_bmd_values(
     quantMA[i - distSize / 2] = res->bmd_dist[i];
   }
 
-  //  calculate MA quantiles
-  BMDSres->BMD_MA = findQuantileVals(quantMA, valMA, distSize / 2, 0.50);
-  BMDSres->BMDL_MA = findQuantileVals(quantMA, valMA, distSize / 2, alpha);
-  BMDSres->BMDU_MA = findQuantileVals(quantMA, valMA, distSize / 2, 1.0 - alpha);
+  // An unresolved grid point must not be used to bracket a quantile.
+  auto ma_quantile = [&](double target) {
+    const double dose = findQuantileVals(quantMA, valMA, distSize / 2, target);
+    return std::isfinite(dose) ? dose : BMDS_MISSING;
+  };
+  BMDSres->BMD_MA = ma_quantile(0.50);
+  BMDSres->BMDL_MA = ma_quantile(alpha);
+  BMDSres->BMDU_MA = ma_quantile(1.0 - alpha);
 
   // calculate individual model quantiles
   for (int j = 0; j < anal->nmodels; j++) {
@@ -609,28 +614,6 @@ double getclmt(
     x[i + 1] = xParms[i];
   }
 
-  std::vector<double> lb(x.size());
-  std::vector<double> ub(x.size());
-
-  // calculate the values that will correspond to '0' and 'infinity' in BMD calcs
-  double lminbmd = log(DBL_MIN) - log(maxDose);
-  lb[0] = lminbmd;  // BMD lower limit
-  for (int i = 1; i < x.size(); i++) {
-    lb[i] = 0.0;  // beta min value
-  }
-
-  ub[0] = log(maxDose);
-  for (size_t i = 1; i < x.size(); i++) {
-    ub[i] = 1e8;  // beta max value
-  }
-
-  if (isBMDL) {
-    ub[0] = log(Dose);
-  } else {
-    lb[0] = log(Dose);
-  }
-
-  //   //constraint data
   struct msComboEq eq1;
   eq1.bmr = bmr;
   eq1.nT = nT;
@@ -640,7 +623,6 @@ double getclmt(
   ineq1.nT = nT;
   ineq1.target = target;
 
-  // for (int i = 0; i < pyRes->selectedModelIndex.size(); i++) {
   for (int i = 0; i < nT; i++) {
     int selIndex = pyRes->selectedModelIndex[i];
     std::vector<double> scaledDose = pyAnal->models[i][selIndex].doses;
@@ -654,42 +636,66 @@ double getclmt(
   ineq1.nObs = pyAnal->n;
   ineq1.degree = degree;
 
+  // At a fixed dose the extra-risk constraint is linear in the coefficients.
+  // Profile the negative log likelihood there. Jointly optimizing dose and
+  // coefficients can stop at a feasible but non-extreme point on the contour.
   nlopt::opt opt(nlopt::LD_SLSQP, x.size());
-  if (isBMDL) {
-    opt.set_min_objective(objfunc_bmdl, NULL);
-  } else {
-    opt.set_min_objective(objfunc_bmdu, NULL);
-  }
-  opt.add_equality_constraint(myEqualityConstraint, &eq1, 1e-8);
-  opt.add_inequality_constraint(myInequalityConstraint1, &ineq1, 1e-8);
-  opt.set_xtol_rel(1e-8);
-  opt.set_maxeval(100000);
-  opt.set_lower_bounds(lb);
-  opt.set_upper_bounds(ub);
+  opt.set_min_objective(myInequalityConstraint1, &ineq1);
+  opt.add_equality_constraint(myEqualityConstraint, &eq1, 1e-10);
+  opt.set_xtol_rel(1e-10);
+  opt.set_maxeval(1000);
+  std::vector<double> lb(x.size(), 0.0), ub(x.size(), 1e8), no_grad;
+  const double missing = std::numeric_limits<double>::quiet_NaN();
 
-  double minf = 0.0;
-  nlopt::result result = nlopt::FAILURE;
-  try {
-    result = opt.optimize(x, minf);
-  } catch (nlopt::roundoff_limited &) {
-    std::vector<double> dummy_grad;
-    double eq_err = std::fabs(myEqualityConstraint(x, dummy_grad, &eq1));
-    double ineq_err = myInequalityConstraint1(x, dummy_grad, &ineq1);
-    if (std::isfinite(x[0]) && eq_err <= 1e-5 && ineq_err <= 1e-5) {
-      result = nlopt::ROUNDOFF_LIMITED;  // accept feasible point
-    } else {
-      return std::numeric_limits<double>::quiet_NaN();
+  // Keep the last fit inside the interval as a warm start. Rescaling each
+  // slope by (old dose / new dose)^j preserves its contribution to extra risk.
+  double inside = x[0];
+  double insideLoss = missing;
+  double outside = inside;
+  double step = isBMDL ? -0.25 : 0.25;
+  bool bracketed = false;
+  for (int iteration = 0; iteration < 80; ++iteration) {
+    const double trial = bracketed ? (inside + outside) / 2 : inside + step;
+    if (!std::isfinite(exp(trial)) || exp(trial) == 0) return missing;
+    std::vector<double> fit = x;
+    fit[0] = trial;
+    size_t offset = 1;
+    for (int deg : degree) {
+      for (int j = 1; j <= deg; ++j) fit[offset + j] *= exp(j * (inside - trial));
+      offset += deg + 1;
     }
-  } catch (std::exception &e) {
-    std::cout << "nlopt failed: " << e.what() << std::endl;
-    return std::numeric_limits<double>::quiet_NaN();
+    lb[0] = ub[0] = trial;
+    opt.set_lower_bounds(lb);
+    opt.set_upper_bounds(ub);
+    double loss = missing;
+    try {
+      if (opt.optimize(fit, loss) >= nlopt::MAXEVAL_REACHED) return missing;
+    } catch (nlopt::roundoff_limited &) {
+      // Validate the final iterate below.
+    } catch (const std::exception &) {
+      return missing;
+    }
+    loss = myInequalityConstraint1(fit, no_grad, &ineq1);
+    const double riskError = myEqualityConstraint(fit, no_grad, &eq1);
+    if (!std::isfinite(loss) || !std::isfinite(riskError) || std::abs(riskError) > 1e-8) {
+      return missing;
+    }
+    if (std::abs(loss) <= 1e-8) return trial;
+    if (loss > 0) {
+      outside = trial;
+      bracketed = true;
+    } else {
+      inside = trial;
+      insideLoss = loss;
+      x.swap(fit);
+      if (!bracketed) step *= 2;
+    }
+    // A narrow bracket alone can also result from a stalled profile fit.
+    if (bracketed && std::abs(outside - inside) < 1e-9 && std::abs(insideLoss) <= 1e-5) {
+      return inside;
+    }
   }
-
-  if (result < 0) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-
-  return x[0];
+  return missing;
 }
 
 /*****************************************************************
@@ -973,7 +979,7 @@ double myEqualityConstraint(const std::vector<double> &x, std::vector<double> &g
   msComboEq *d = reinterpret_cast<msComboEq *>(data);
   double bmr = d->bmr;
   int nT = d->nT;
-  std::vector<int> degree = d->degree;
+  const auto &degree = d->degree;
 
   double D = exp(x[0]);
   int iIndex = x.size() - 1;
@@ -994,6 +1000,7 @@ double myEqualityConstraint(const std::vector<double> &x, std::vector<double> &g
 
     iIndex = 1;
     for (int k = 0; k < nT; k++) {
+      grad[iIndex] = 0.0;  // Background does not contribute to extra risk.
       iIndex++;
       grad[iIndex] = D;
       for (int j = 2; j <= degree[k]; j++) {
@@ -1027,11 +1034,11 @@ double myInequalityConstraint1(
   msComboInEq *d = reinterpret_cast<msComboInEq *>(data);
   double target = d->target;
   int nT = d->nT;
-  std::vector<int> nObs = d->nObs;
-  std::vector<int> degree = d->degree;
-  std::vector<std::vector<double>> doses = d->doses;
-  std::vector<std::vector<double>> Y = d->Y;
-  std::vector<std::vector<double>> n_group = d->n_group;
+  const auto &nObs = d->nObs;
+  const auto &degree = d->degree;
+  const auto &doses = d->doses;
+  const auto &Y = d->Y;
+  const auto &n_group = d->n_group;
 
   int m = nT;
   int iOffset = 1;
@@ -7037,6 +7044,175 @@ double PROBABILITY_INRANGE(double ex) {
   return ex;
 }
 
+static double zeroin_nested(
+    double ax, double bx, double tol, const std::function<double(double)> &f
+);
+
+static bool fitNested(std::vector<double> &p, nestedObjData &data, bool refine = false) {
+  if (data.model == nctr) return opt_nctr(p, &data, refine);
+  const auto status = opt_nlogistic(p, &data, refine);
+  return status > 0 && status < nlopt::MAXEVAL_REACHED && std::isfinite(data.xlk);
+}
+
+// Invert the risk equation for the BMD or for beta at a candidate dose.
+static double nestedTarget(const std::vector<double> &p, const nestedObjData &data) {
+  const double s = data.sijfixed;
+  const bool logistic = data.model == nlogistic;
+  double risk = data.BMR;
+  if (logistic) {
+    double bg = p[0] + s * p[2];
+    if (data.Spec[0] == data.Spec[2] && data.smax > data.smin) {
+      bg = p[0] + (p[2] - p[0]) * (s - data.smin) / (data.smax - data.smin);
+    }
+    if (data.riskType != 1) risk /= 1.0 - bg;
+    return log(risk / (1.0 - risk)) - p[3] * s;
+  }
+  if (data.riskType != 1) {
+    const double bg = data.Spec[0] && p[0] == 0 ? p[2] * s : p[0] * (1.0 + p[2] * s);
+    risk *= exp(bg);
+  }
+  return -log1p(-risk) / (1.0 + p[3] * s);
+}
+
+static double profileBeta(const std::vector<double> &p, const nestedObjData &data) {
+  const double target = nestedTarget(p, data);
+  return data.model == nlogistic ? target - p[4] * log(data.tD) : target / pow(data.tD, p[4]);
+}
+
+static double betaViolation(const std::vector<double> &p, const nestedObjData &data) {
+  const double beta = profileBeta(p, data);
+  return (std::max)(data.prior[1] - beta, beta - data.prior[data.prior.size() / 2 + 1]);
+}
+
+// Profiling eliminates beta, so its box bounds no longer constrain the optimizer.
+// Only solve the additional inequality when the unconstrained profile violates it.
+static int optimizeNested(
+    nlopt::opt &opt, std::vector<double> &p, double &minf, nestedObjData *data
+) {
+  const int status = opt.optimize(p, minf);
+  if (!data->isBMDL || betaViolation(p, *data) <= 1e-7) return status;
+
+  nlopt::opt bounded(nlopt::LD_SLSQP, p.size());
+  bounded.set_lower_bounds(opt.get_lower_bounds());
+  bounded.set_upper_bounds(opt.get_upper_bounds());
+  bounded.set_min_objective(data->model == nctr ? objfunc_nctr_ll : objfunc_nlogistic_ll, data);
+  bounded.add_inequality_constraint(
+      [](const std::vector<double> &x, std::vector<double> &grad, void *raw) {
+        const auto &d = *static_cast<nestedObjData *>(raw);
+        if (!grad.empty()) {
+          std::fill(grad.begin(), grad.end(), 0.0);
+          auto trial = x;
+          for (int i : {0, 2, 3, 4}) {
+            if (d.Spec[i]) continue;
+            const double h = 1e-6 * (1 + std::abs(x[i]));
+            trial[i] = x[i] + h;
+            const double plus = betaViolation(trial, d);
+            trial[i] = x[i] - h;
+            grad[i] = (plus - betaViolation(trial, d)) / (2 * h);
+            trial[i] = x[i];
+          }
+        }
+        return betaViolation(x, d);
+      },
+      data, 1e-8
+  );
+  bounded.set_xtol_abs(1e-8);
+  bounded.set_maxeval(1000);
+  return bounded.optimize(p, minf);
+}
+
+// Work in the optimizer's parameterization until both bounds and any refit are complete.
+static void profileNested(
+    nestedObjData &data, python_nested_result &result, double alpha, double scale, double xmax
+) {
+  const bool logistic = data.model == nlogistic;
+  const double cutoff = QCHISQ(std::abs(1.0 - 2.0 * alpha), 1) / 2.0;
+  const auto upper = data.prior.size() / 2;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  auto &summary = result.bmdsRes;
+
+  nestedObjData profile = data;
+  profile.isBMDL = true;
+  profile.Spec[1] = true;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    const auto &mle = result.parms;
+    const double target = nestedTarget(mle, data);
+    const double logDose = logistic ? target - mle[1] : log(target / mle[1]);
+    const double bmd = mle[4] > logDose / 250.0 ? exp(logDose / mle[4]) : 100.0 * xmax;
+    summary.BMD = result.bmd = bmd * scale;
+    summary.BMDL = summary.BMDU = BMDS_MISSING;
+    if (!std::isfinite(bmd) || bmd <= 0.0) return;
+
+    std::vector<double> better;
+    double betterLL = data.xlk + 1e-4;
+    auto bound = [&](bool lower) {
+      auto previous = mle;
+      auto residual = [&](double dose) {
+        profile.tD = dose;
+        double best = -std::numeric_limits<double>::infinity();
+        auto tryStart = [&](std::vector<double> p) {
+          if (!fitNested(p, profile, true) || profile.xlk <= best) return;
+          // The profile optimizer eliminates beta. Restore it for an unconstrained restart.
+          p[1] = profileBeta(p, profile);
+          if (!std::isfinite(p[1]) || betaViolation(p, profile) > 1e-7) return;
+          best = profile.xlk;
+          previous = p;
+          if (best > betterLL) {
+            betterLL = best;
+            better = p;
+          }
+        };
+        if (previous != mle) tryStart(previous);
+        tryStart(mle);
+        if (!data.Spec[4]) {
+          const double lo = data.prior[4], hi = data.prior[upper + 4];
+          for (double rho : {lo, (lo + hi) / 2.0, hi}) {
+            if (rho == mle[4]) continue;
+            auto start = mle;
+            start[4] = rho;
+            tryStart(start);
+          }
+        }
+        return std::isfinite(best) ? data.xlk - best - cutoff : nan;
+      };
+
+      double inside = bmd;
+      const double end = (lower ? 1e-8 : 100.0) * xmax;
+      for (int step = 0; step < 100; ++step) {
+        const double outside =
+            lower ? (std::max)(inside * 0.5, end) : (std::min)(inside * 1.5, end);
+        if (lower ? outside >= inside : outside <= inside) break;
+        const double value = residual(outside);
+        if (!std::isfinite(value)) break;
+        if (value >= 0.0) {
+          const double root = zeroin_nested(outside, inside, 1e-10, residual);
+          if (!std::isfinite(root) || root <= 0 || (lower ? root > bmd : root < bmd)) break;
+          if (std::abs(residual(root)) <= 1e-4) return root * scale;
+          break;
+        }
+        inside = outside;
+      }
+      return double(BMDS_MISSING);
+    };
+
+    const double lower = bound(true);
+    const double upperLimit = bound(false);
+    if (better.empty()) {
+      summary.BMDL = lower;
+      summary.BMDU = upperLimit;
+      return;
+    }
+    // Never report bounds around a fit beaten by its own constrained profile.
+    if (attempt == 2) return;
+    const double oldLL = data.xlk;
+    if (!fitNested(better, data, true) || data.xlk < betterLL - 1e-6) {
+      data.xlk = oldLL;
+      return;
+    }
+    result.parms = better;
+  }
+}
+
 void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes
 ) {
@@ -7246,8 +7422,34 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
     }
   }
 
-  struct nestedObjData objData;
+  struct nestedObjData objData{};
   objData.model = pyAnal->model;
+
+  // Pass 3 contains the previous fit as a special case. Try that fit and
+  // the legacy start independently, keeping the best converged likelihood.
+  auto fitFullModel = [&](std::vector<double> reduced, std::vector<double> legacy, double scale) {
+    objData.tol = 1e-12;
+    const bool logistic = pyAnal->model == nlogistic;
+    const double initialLL =
+        logistic ? -Nlogist_lk(reduced, &objData) : -NCTR_lk(reduced, &objData);
+    double bestLL = -std::numeric_limits<double>::infinity();
+    auto tryFit = [&](std::vector<double> &candidate) {
+      if (!fitNested(candidate, objData)) return;
+      if (std::isfinite(objData.xlk) && objData.xlk > bestLL) {
+        bestLL = objData.xlk;
+        pyRes->parms = candidate;
+      }
+    };
+    const bool distinct = reduced != legacy;
+    tryFit(reduced);
+    if (distinct) tryFit(legacy);
+    if (!std::isfinite(bestLL) || bestLL < initialLL - 1e-8) return false;
+    objData.xlk = bestLL;
+    profileNested(objData, *pyRes, pyAnal->alpha, scale, xmax / scale);
+    pyRes->LL = objData.xlk;
+    return true;
+  };
+
   double betaShift = 0.0;
   double W = 0.0;
   Eigen::MatrixXd vcv(pyRes->nparms, pyRes->nparms);
@@ -7421,18 +7623,10 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       pyRes->parms[2] = junk1 + smax * junk3;
     }
 
-    // ML fit and return log-likelihood value
     objData.Spec = Spec;
-
-    if (!Spec[4]) {
-      pyRes->parms[4] = 1.0001;
-    }
-    objData.tol = 1e-12;
-    retVal = opt_nlogistic(pyRes->parms, &objData);
-    if (retVal < 0) return;
-
-    objData.BMD_lk = objData.xlk;  // save BMD likelihood
-    pyRes->LL = objData.xlk;
+    auto legacy = pyRes->parms;
+    if (!Spec[4]) legacy[4] = 1.0001;
+    if (!fitFullModel(pyRes->parms, legacy, doseScale)) return;
 
     // Transform the parameters to the "external" form
     for (int i = 5; i < pyRes->nparms; i++) {
@@ -7446,17 +7640,8 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       pyRes->parms[2] = (junk3 - junk1) / sdif;
     }
 
-    if (retVal > 0) {
-      pyRes->validResult = true;
-      pyRes->bmdsRes.validResult = true;
-    }
-    // Profile on the same scale as all three fit passes, including the candidate dose.
-    Nlogist_BMD(pyAnal, pyRes, smin, smax, sijfixed, xmax / doseScale, &objData);
-    pyRes->bmd *= doseScale;
-    pyRes->bmdsRes.BMD = pyRes->bmd;
-    if (pyRes->bmdsRes.BMDL != BMDS_MISSING) pyRes->bmdsRes.BMDL *= doseScale;
-    if (pyRes->bmdsRes.BMDU != BMDS_MISSING) pyRes->bmdsRes.BMDU *= doseScale;
-
+    pyRes->validResult = true;
+    pyRes->bmdsRes.validResult = true;
     // Compute the Hessian and predictions in the reported parameterization.
     betaShift = pyRes->parms[4] * log(doseScale);
     pyRes->parms[1] -= betaShift;
@@ -7696,11 +7881,11 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
       pyRes->parms[1] = pyRes->parms[1] * pow(xmax, pyRes->parms[4]);
     }
 
-    objData.tol = 1e-12;
-    if (!opt_nctr(pyRes->parms, &objData)) return;
-
-    objData.BMD_lk = objData.xlk;  // save BMD likelihood
-    pyRes->LL = objData.xlk;
+    // NCTR's previous fit has zero covariate effects.
+    auto reduced = pyRes->parms;
+    if (!Spec[2]) reduced[2] = 0.0;
+    if (!Spec[3]) reduced[3] = 0.0;
+    if (!fitFullModel(reduced, pyRes->parms, xmax)) return;
 
     if (!Spec[1]) {
       pyRes->parms[1] = pyRes->parms[1] / pow(xmax, pyRes->parms[4]);
@@ -7904,11 +8089,6 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 
   // THIS SHOULD ALSO BE SAME FOR NCTR
   Nested_reduced(pyAnal->alpha, &objData, &pyRes->reduced);
-
-  // NestedLogistic was profiled before restoring the original dose units.
-  if (pyAnal->model == nctr) {
-    Nctr_BMD(pyAnal, pyRes, smin, smax, sijfixed, xmax, &objData);
-  }
 
   Nested_SRoI(&objData, &pyRes->srData, pyRes->litter.SR, grpSize, pyRes->bmd);
   Nested_Bootstrap(&objData, pyAnal, pyRes, pyAnal->seed, pyAnal->iterations, pyAnal->numBootRuns);
@@ -8643,7 +8823,7 @@ void NCTR_grad(std::vector<double> &p, struct nestedObjData *objData, std::vecto
   }
 }
 
-double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
+double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData, bool refine) {
   std::vector<bool> Spec = objData->Spec;
   int nparm_prior = objData->prior.size() / 2;
 
@@ -8721,10 +8901,10 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
 
   nlopt::opt opt(nlopt::LN_AUGLAG, nparm);
 
-  nlopt::opt local_opt(nlopt::LD_LBFGS, nparm);
+  nlopt::opt local_opt(refine ? nlopt::LD_SLSQP : nlopt::LD_LBFGS, nparm);
   nlopt::opt local_opt2(nlopt::LN_SBPLX, nparm);
 
-  local_opt.set_xtol_abs(1e-3);
+  local_opt.set_xtol_abs(refine ? 1e-8 : 1e-3);
   local_opt.set_initial_step(1e-4);
   local_opt.set_maxeval(10000);
 
@@ -8766,7 +8946,7 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
 
     opt.set_lower_bounds(lb);
     opt.set_upper_bounds(ub);
-    opt.set_xtol_abs(1e-4);
+    opt.set_xtol_abs(refine ? 1e-8 : 1e-4);
     opt.set_maxeval(20000);
     // Ensure that starting values are within bounds
     for (int i = 0; i < nparm; i++) {
@@ -8777,7 +8957,7 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
     }  // end for
 
     try {
-      result = opt.optimize(p, minf);
+      result = optimizeNested(opt, p, minf, objData);
       good_opt = true;  // optimization succeded
     } catch (nlopt::roundoff_limited &exec) {
       good_opt = false;
@@ -8789,7 +8969,7 @@ double opt_nlogistic(std::vector<double> &p, struct nestedObjData *objData) {
       std::cout << "Invalid Argument" << std::endl;
       good_opt = false;
     } catch (const std::exception &exc) {
-      std::cout << "Std Exception" << std::endl;
+      if (!objData->isBMDL) std::cout << "Std Exception" << std::endl;
       good_opt = false;
     } catch (...) {
       std::cout << "Default Exception" << std::endl;
@@ -8810,7 +8990,7 @@ bool nctr_converged(int status, double objective) {
   return status > 0 && status < nlopt::MAXEVAL_REACHED && std::isfinite(objective);
 }
 
-bool opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
+bool opt_nctr(std::vector<double> &p, struct nestedObjData *objData, bool refine) {
   std::vector<bool> Spec = objData->Spec;
   int nparm_prior = objData->prior.size() / 2;
 
@@ -8921,10 +9101,10 @@ bool opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
 
   nlopt::opt opt(nlopt::LN_AUGLAG, nparm);
 
-  nlopt::opt local_opt(nlopt::LD_LBFGS, nparm);
+  nlopt::opt local_opt(refine ? nlopt::LD_SLSQP : nlopt::LD_LBFGS, nparm);
   nlopt::opt local_opt2(nlopt::LN_SBPLX, nparm);
 
-  local_opt.set_xtol_abs(1e-3);
+  local_opt.set_xtol_abs(refine ? 1e-8 : 1e-3);
   local_opt.set_initial_step(1e-4);
   local_opt.set_maxeval(10000);
 
@@ -8956,7 +9136,7 @@ bool opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
 
     opt.set_lower_bounds(lb);
     opt.set_upper_bounds(ub);
-    opt.set_xtol_abs(1e-4);
+    opt.set_xtol_abs(refine ? 1e-8 : 1e-4);
     opt.set_maxeval(20000);
     // Ensure that starting values are within bounds
     for (int i = 0; i < nparm; i++) {
@@ -8968,7 +9148,7 @@ bool opt_nctr(std::vector<double> &p, struct nestedObjData *objData) {
 
     try {
       double minf = std::numeric_limits<double>::quiet_NaN();
-      const int status = opt.optimize(p, minf);
+      const int status = optimizeNested(opt, p, minf, objData);
       if (nctr_converged(status, minf)) {
         objData->xlk = -minf;
         return true;
@@ -9565,279 +9745,6 @@ void Nlogist_probs(
   }
 }
 
-void Nctr_BMD(
-    struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes, double smin,
-    double smax, double sijfixed, double xmax, struct nestedObjData *objData
-) {
-  std::vector<double> p = pyRes->parms;
-  std::vector<bool> Spec = objData->Spec;
-  int nparm = p.size();
-  double BMR = pyAnal->BMR;
-  int riskType = pyAnal->BMD_type;
-  double ck;
-  double CL = 1.0 - pyAnal->alpha;
-
-  // If ML is the value of the maximized log-likelihood, then ML - LR is the value log-likehood at
-  // the BMDL or BMDU
-  if (CL < 0.5) {
-    objData->LR = QCHISQ(1.0 - 2 * CL, 1) / 2.0;
-  } else {
-    objData->LR = QCHISQ(2 * CL - 1.0, 1) / 2.0;
-  }
-
-  std::vector<double> pint = p;
-
-  // transform parameters into "internal" form
-  for (int i = 5; i < nparm; i++) {
-    pint[i] = pint[i] / (1.0 - pint[i]);  // Phi->Psi
-  }
-
-  bool alphaFixedZero = (Spec[0] && pint[0] == 0.0);
-  if (!alphaFixedZero) {
-    if (pint[0] > 0.0) {
-      pint[2] = pint[2] / pint[0];
-    } else {
-      pint[2] = 0.0;
-    }
-  }
-  if (!(Spec[1] && pint[1] == 0.0)) {
-    if (pint[1] > 0.0) {
-      pint[3] = pint[3] / pint[1];
-    } else {
-      pint[3] = 0.0;
-    }
-  }
-
-  double lamb = alphaFixedZero ? exp(pint[2] * sijfixed) : exp(pint[0] * (1 + pint[2] * sijfixed));
-  if (riskType == 1) {
-    // extra risk
-    ck = -1.0 * log(1.0 - BMR);
-  } else {
-    // added risk
-    ck = -1.0 * log(1.0 - BMR * lamb);
-  }
-  objData->ck = ck;
-
-  double BMD;
-  double denom = pint[1] * (1.0 + pint[3] * sijfixed);
-  if (denom <= 0.0 || pint[4] <= (log(ck / denom)) / log((std::numeric_limits<double>::max)())) {
-    BMD = 100.0 * xmax;
-  } else {
-    BMD = pow(ck / denom, 1.0 / pint[4]);
-  }
-
-  pyRes->bmdsRes.BMD = BMD;
-  pyRes->bmd = BMD;
-
-  // Search for BMDL
-  objData->isBMDL = true;
-  double stepsize = 0.5;  // Start close to the BMD and work downwards
-  double xb = BMD;
-  double xa = xb * stepsize;
-  double tol = max(BMD * 0.001, 0.0000001);
-  double fb = DBL_MAX;
-
-  pyRes->bmdsRes.BMDL = calcNCTRCLs(xa, xb, pint, objData, true);
-
-  // Search for BMDU
-
-  // objData->isBMDL must stay true so NCTR_probs contrains beta at tD
-  objData->isBMDL = true;
-  stepsize = 0.5;  // Start close to the BMD and work upwards
-  xb = BMD;
-  xa = xb * (1.0 + stepsize);
-  tol = max(BMD * 0.001, 0.0000001);
-  fb = DBL_MAX;
-
-  pyRes->bmdsRes.BMDU = calcNCTRCLs(xa, xb, pint, objData, false);
-  objData->isBMDL = false;
-}
-
-void Nlogist_BMD(
-    struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes, double smin,
-    double smax, double sijfixed, double xmax, struct nestedObjData *objData
-) {
-  std::vector<double> p = pyRes->parms;
-  std::vector<bool> Spec = objData->Spec;
-  int nparm = p.size();
-  double BMR = pyAnal->BMR;
-  int riskType = pyAnal->BMD_type;
-  double junk1, junk3, ck;
-  double CL = 1.0 - pyAnal->alpha;
-
-  // If ML is the value of the maximized log-likelihood, then ML - LR is the value log-likehood at
-  // the BMDL or BMDU
-  if (CL < 0.5) {
-    objData->LR = QCHISQ(1.0 - 2 * CL, 1) / 2.0;
-  } else {
-    objData->LR = QCHISQ(2 * CL - 1.0, 1) / 2.0;
-  }
-
-  std::vector<double> pint = p;
-
-  // transform parameters into "internal" form
-  for (int i = 5; i < nparm; i++) {
-    pint[i] = pint[i] / (1 - pint[i]);  // Phi->Psi
-  }
-
-  if (Spec[0] == Spec[2] && (smax - smin) > 0.0) {
-    junk1 = pint[0];
-    junk3 = pint[2];
-    pint[0] = junk1 + smin * junk3;
-    pint[2] = junk1 + smax * junk3;
-  }
-
-  if (riskType == 1) {
-    // extra risk
-    ck = -log((1 - BMR) / BMR);
-  } else {
-    // Use the same background parameterization as Nlogist_probs for a constant LSC.
-    const double sdif = smax - smin;
-    if (Spec[0] == Spec[2] && sdif > 0.0) {
-      const double spfixed = (smax - sijfixed) / sdif;
-      const double snfixed = (sijfixed - smin) / sdif;
-      ck = -1.0 * log((1 - pint[0] * spfixed - pint[2] * snfixed) / BMR - 1);
-    } else {
-      ck = -1.0 * log((1 - pint[0] - pint[2] * sijfixed) / BMR - 1);
-    }
-  }
-  objData->ck = ck;
-
-  double BMD;
-  if (pint[4] <= (ck - pint[1] - pint[3] * sijfixed) / 250) {
-    // Power parameter is essentially zero.  BMD is set to 100  * max(Dose)
-    BMD = 100 * xmax;
-  } else {
-    BMD = exp((ck - pint[1] - pint[3] * sijfixed) / pint[4]);
-  }
-
-  pyRes->bmdsRes.BMD = BMD;
-  pyRes->bmd = BMD;
-
-  // Search for BMDL
-  objData->isBMDL = true;
-  double stepsize = 0.5;  // Start close to the BMD and work downwards
-  double xb = BMD;
-  double xa = xb * stepsize;
-  double tol = max(BMD * 0.001, 0.0000001);
-  double fb = DBL_MAX;
-
-  pyRes->bmdsRes.BMDL = calcNlogisticCLs(xa, xb, pint, objData, true);
-
-  // Search for BMDU
-  // objData->isBMDL must stay true so Nlogist_probs contrains beta at tD
-  objData->isBMDL = true;
-  stepsize = 0.5;  // Start close to the BMD and work upwards
-  xb = BMD;
-  xa = xb * (1.0 + stepsize);
-  tol = max(BMD * 0.001, 0.0000001);
-  fb = DBL_MAX;
-
-  pyRes->bmdsRes.BMDU = calcNlogisticCLs(xa, xb, pint, objData, false);
-  objData->isBMDL = false;
-}
-
-double calcNCTRCLs(
-    double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
-) {
-  double xmax = 0.0;
-  for (size_t i = 0; i < objData->Xi.size(); i++) {
-    if (objData->Xi[i] > xmax) xmax = objData->Xi[i];
-  }
-  if (xmax <= 0.0) xmax = 1.0;
-
-  double maxDose = 100.0 * xmax;
-  double stepsize = 0.5;  // Start close to the BMD and work upwards
-  double tol = max(xb * 0.001, 0.0000001);
-  double fb = DBL_MAX;
-
-  int nparm = pint.size();
-  std::vector<double> pa(nparm);
-  std::vector<double> pb(nparm);
-
-  for (int i = 0; i < nparm; i++) {
-    pa[i] = pb[i] = pint[i];
-  }
-
-  double fa = BMDL_func_nctr(pa, xa, tol, objData);
-
-  // Look for a value of xa on the other side of the BMDL.  We know we're there when fa > 0.
-  // Stop if xa gets too small, or the profile likelihood gets flat (fabs(fa - fb) too small).
-
-  while (fa < 0.0 && (isLower ? (xa > 1e-8 * xmax) : (xa < maxDose)) && fabs(fa - fb) > DBL_EPSILON
-  ) {
-    xb = xa;
-    fb = fa;
-    for (int i = 0; i < nparm; i++) pb[i] = pa[i];
-    if (isLower) {
-      xa *= stepsize;
-    } else {
-      xa *= 1.5;
-    }
-
-    fa = BMDL_func_nctr(pa, xa, tol, objData);
-  }
-
-  if (fa < 0.0 || !std::isfinite(fa)) return BMDS_MISSING;
-
-  const double limit = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nctr, pb, 1.0e-14, objData);
-  if (!std::isfinite(limit) || limit <= 0.0) return BMDS_MISSING;
-  // A jump between local optima can narrow the bracket without reaching the target.
-  const double residual = BMDL_func_nctr(pb, limit, 1.0e-14, objData);
-  return std::abs(residual) <= 1e-5 ? limit : BMDS_MISSING;
-}
-
-double calcNlogisticCLs(
-    double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
-) {
-  double xmax = 0.0;
-  for (size_t i = 0; i < objData->Xi.size(); i++) {
-    if (objData->Xi[i] > xmax) xmax = objData->Xi[i];
-  }
-  if (xmax <= 0.0) xmax = 1.0;
-
-  double maxDose = 100.0 * xmax;
-  double stepsize = 0.5;  // Start close to the BMD and work upwards
-  double tol = max(xb * 0.001, 0.0000001);
-  double fb = DBL_MAX;
-
-  int nparm = pint.size();
-  std::vector<double> pa(nparm);
-  std::vector<double> pb(nparm);
-
-  for (int i = 0; i < nparm; i++) {
-    pa[i] = pb[i] = pint[i];
-  }
-
-  double fa = BMDL_func_nlog(pa, xa, tol, objData);
-
-  // Look for a value of xa on the other side of the BMDL.  We know we're there when fa > 0.
-  // Stop if xa gets too small, or the profile likelihood gets flat (fabs(fa - fb) too small).
-
-  while (fa < 0.0 && (isLower ? (xa > 1e-8 * xmax) : (xa < maxDose)) && fabs(fa - fb) > DBL_EPSILON
-  ) {
-    xb = xa;
-    fb = fa;
-    for (int i = 0; i < nparm; i++) pb[i] = pa[i];
-    if (isLower) {
-      xa *= stepsize;
-    } else {
-      xa *= 1.5;
-    }
-
-    fa = BMDL_func_nlog(pa, xa, tol, objData);
-  }
-
-  double val;  // either BMDL or BMDU
-  if (fa < 0.0 || !std::isfinite(fa)) {
-    val = BMDS_MISSING;
-  } else {
-    val = zeroin_nested(xa, xb, 1.0e-10, BMDL_func_nlog, pb, 1.0e-14, objData);
-  }
-
-  return val;
-}
-
 // QCHISQ - inverse chi-square function
 double QCHISQ(double p, int m) {
   double df = (double)m;
@@ -9867,157 +9774,25 @@ void outputObjData(struct nestedObjData *objData) {
   }
 }
 
-// BMDL_func - used to compare the values of functions BMDL_f (the X^2 value) at the point D,
-//    given the parm p[] and the number of parm.  Input parameters are in the "internal" form.
-//    This routine is called by zeroin()
-double BMDL_func_nlog(
-    std::vector<double> &p, double D, double gtol, struct nestedObjData *objData
-) {
-  double BMD_lk = objData->BMD_lk;
-  double LR = objData->LR;
-
-  objData->tD = D;
-  objData->tol = gtol;
-
-  std::vector<bool> SpecOrig = objData->Spec;
-  objData->isBMDL = true;
-  objData->Spec[1] = true;  // beta is contrained by D
-
-  std::vector<double> ptmp = p;
-  double retVal = opt_nlogistic(ptmp, objData);
-  objData->Spec = SpecOrig;
-
-  if (retVal < 0) {
-    return 1e6;  // signal profile log-likehood is well below threshold
-  }
-
-  return (BMD_lk - LR) - objData->xlk;
-}
-
-double BMDL_func_nctr(
-    std::vector<double> &p, double D, double gtol, struct nestedObjData *objData
-) {
-  double BMD_lk = objData->BMD_lk;
-  double LR = objData->LR;
-  std::vector<double> Xi = objData->Xi;
-
-  double xmax = 0.0;
-  for (size_t i = 0; i < Xi.size(); i++) {
-    if (Xi[i] > xmax) xmax = Xi[i];
-  }
-  if (xmax <= 0.0) xmax = 1.0;
-
-  objData->tD = D / xmax;
-  objData->tol = gtol;
-
-  std::vector<bool> SpecOrig = objData->Spec;
-  objData->isBMDL = true;
-  objData->Spec[1] = true;  // beta is constrained by D
-
-  // Weak responses can have competing optima at very different powers.
-  double bestLL = -std::numeric_limits<double>::infinity();
-  const double beta = p[1] * pow(xmax, p[4]);
-  auto fit = [&](double power) {
-    std::vector<double> trial = p;
-    trial[1] = beta;  // NCTR_probs replaces beta using the candidate dose.
-    trial[4] = power;
-    if (opt_nctr(trial, objData)) {
-      bestLL = (std::max)(bestLL, objData->xlk);
-    }
-  };
-  fit(p[4]);
-  if (!SpecOrig[4]) {
-    const double upper = objData->prior[objData->prior.size() / 2 + 4];
-    fit((objData->prior[4] + upper) / 2.0);
-    if (upper != p[4]) fit(upper);
-  }
-  objData->Spec = SpecOrig;
-  objData->xlk = bestLL;
-  if (!std::isfinite(bestLL)) {
-    std::cout << "NCTR profile fit failed at dose " << D << std::endl;
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  return (BMD_lk - LR) - bestLL;
-}
-
 double round_to(double value, double precision) {
   double res = std::round(value / precision) * precision;
   return res;
 }
 
-/*
- *  ************************************************************************
- *	    		    C math library
- * function ZEROIN_NESTED - obtain a function zero within the given range
- *
- * Input
- *	double zeroin(ax,bx,tol, f,nparm, parm, gtol)
- *	double ax; 			Root will be sought for within
- *	double bx;  			a range [ax,bx]
- *	double (*f)(nparm, parm, double x, double gtol); Name of the function whose zero
- *					will be sought
- *	double tol;			Acceptable tolerance for the root value.
- *					May be specified as 0.0 to cause
- *					the program to find the root as
- *					accurate as possible
- *     int nparm                        length of parameter vector to f
- *     double parm[]                    vector of parameters to f
- *     double gtol                      additional scaler parameter to f
- *
- * Output
- *	Zeroin returns an estimate for the root with accuracy
- *	4*EPSILON*abs(x) + tol
- *
- * Algorithm
- *	G.Forsythe, M.Malcolm, C.Moler, Computer methods for mathematical
- *	computations. M., Mir, 1980, p.180 of the Russian edition
- *
- *	The function makes use of the bissection procedure combined with
- *	the linear or quadric inverse interpolation.
- *	At every step program operates on three abscissae - a, b, and c.
- *	b - the last and the best approximation to the root
- *	a - the last but one approximation
- *	c - the last but one or even earlier approximation than a that
- *		1) |f(b)| <= |f(c)|
- *		2) f(b) and f(c) have opposite signs, i.e. b and c confine the root
- *	At every step Zeroin selects one of the two new approximations, the
- *	former being obtained by the bissection procedure and the latter
- *	resulting in the interpolation (if a,b, and c are all different
- *	the quadric interpolation is utilized, otherwise the linear one).
- *	If the latter (i.e. obtained by the interpolation) point is
- *	reasonable (i.e. lies within the current interval [b,c] not being
- *	too close to the boundaries) it is accepted. The bissection result
- *	is used in the other case. Therefore, the range of uncertainty is
- *	ensured to be reduced at least by the factor 1.6
- *
- ************************************************************************
- */
-
-double zeroin_nested(
-    double ax, double bx, double tol,
-    double (*f)(std::vector<double> &, double, double, struct nestedObjData *),
-    std::vector<double> &Parms, double ck, struct nestedObjData *objData
-)
-/* ax        Left border | of the range */
-/* bx        Right border | the root is sought*/
-/* f	  Function under investigation */
-/* nparm     number of parameters in Parms */
-/* Parms     vector of parameters to pass to f */
-/* tol       Acceptable tolerance for the root */
-/* gtol      tolerance to pass to f */
-{
+// Brent's bracketed zero finder for nested profile likelihoods.
+static double zeroin_nested(
+    double ax, double bx, double tol, const std::function<double(double)> &f
+) {
   double a, b, c; /* Abscissae, descr. see above	*/
   double fa;      /* f(a)				*/
   double fb;      /* f(b)				*/
   double fc;      /* f(c)				*/
 
-  int nparm = Parms.size();
-
   a = ax;
   b = bx;
-  fa = (*f)(Parms, a, ck, objData);
-  fb = (*f)(Parms, b, ck, objData);
-  if (!std::isfinite(fa) || !std::isfinite(fb)) return BMDS_MISSING;
+  fa = f(a);
+  fb = f(b);
+  if (!std::isfinite(fa) || !std::isfinite(fb) || fa * fb > 0) return BMDS_MISSING;
   c = a;
   fc = fa;
   int pass = 1;
@@ -10096,7 +9871,7 @@ double zeroin_nested(
     a = b;
     fa = fb; /* Save the previous approx.	*/
     b += new_step;
-    fb = (*f)(Parms, b, ck, objData);
+    fb = f(b);
     if (!std::isfinite(fb)) return BMDS_MISSING;
     if ((fb > 0 && fc > 0) || (fb < 0 && fc < 0)) { /* Adjust c for it to have a
                                                        sign*/

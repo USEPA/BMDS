@@ -180,6 +180,29 @@ def test_dichotomous_models(ddataset2):
         assert pytest.approx(aic, abs=3.0) == result.fit.aic
 
 
+@pytest.mark.parametrize(
+    "model,doses,ns,incidences,expected",
+    [
+        (dichotomous.Gamma, [0, 18.4, 27.8], [50, 49, 45], [2, 43, 40], [0.9356, 1.1776, 4.3718]),
+        (
+            dichotomous.LogProbit,
+            [0, 93.33, 196.4, 403.4],
+            [50] * 4,
+            [1, 4, 8, 12],
+            [158.9026, 222.8607, 359.7479],
+        ),
+    ],
+)
+def test_added_risk_profile_bounds(model, doses, ns, incidences, expected):
+    dataset = pybmds.DichotomousDataset(doses=doses, ns=ns, incidences=incidences)
+    settings = DichotomousModelSettings(
+        priors=PriorClass.frequentist_restricted, bmr_type=DichotomousRiskType.AddedRisk, bmr=0.1
+    )
+    result = model(dataset, settings).execute()
+    # Allow for interpolation of the profile at the 95% one-sided limits.
+    assert [result.bmdl, result.bmd, result.bmdu] == pytest.approx(expected, rel=0.001)
+
+
 def test_dichotomous_float_counts(ddataset3):
     # ensure float based data works
     for Model, bmd_values, aic in [

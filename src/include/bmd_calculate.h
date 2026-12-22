@@ -345,15 +345,21 @@ bmd_analysis bmd_analysis_CNC(
     const bool refine_profile = (prior.prior_spec.col(0).array() == iid_mle).all();
     const double target = gsl_cdf_chisq_Pinv(1.0 - 2 * alpha, 1) / 2.0;
     constexpr int max_attempts = 5;
+    int max_steps = 300;
+    // Keep the profile's dose range when a retry halves the step size.
+    auto halve_step = [&]() {
+      step_size *= 0.5;
+      if (refine_profile) max_steps *= 2;
+    };
     for (int attempt = 0; attempt < max_attempts; ++attempt) {
       Eigen::MatrixXd better;
       result = profile_cBMDNC<LL, PR>(
           &model, BMDType, BMD, BMRF, tail_prob, step_size, target, isIncreasing, refine_profile,
-          better
+          better, max_steps
       );
       if (better.size() == 0) {
         if (result.rows() > 5) break;
-        step_size *= 0.5;
+        halve_step();
         continue;
       }
 
@@ -368,7 +374,7 @@ bmd_analysis bmd_analysis_CNC(
         if (!std::isfinite(BMD) || BMD <= 0) break;
       } else {
         model.setEST(OptRes.max_parms);
-        step_size *= 0.5;
+        halve_step();
       }
     }
 
@@ -660,7 +666,28 @@ bmd_analysis bmd_analysis_DNC(
 
   dBMDModel<LL, PR> model(dichotimousM, model_prior, fixedB, fixedV);
   signed int flags = OPTIM_USE_GENETIC | OPTIM_USE_SUBPLX;
-  optimizationResult oR = findMAP<LL, PR>(&model, flags);
+  optimizationResult oR;
+  if (needs_multistage_constraints(&model)) {
+    Eigen::MatrixXd start = Eigen::MatrixXd::Zero(model.nParms(), 1);
+    start(0, 0) = -3;
+    start(1, 0) = 1;
+    oR = fit_multistage_mle(&model, start, isExtra, 0, BMR);
+    model.setEST(oR.max_parms);
+  } else {
+    oR = findMAP<LL, PR>(&model, flags);
+  }
+  if constexpr (std::is_same_v<LL, dich_hillModelNC>) {
+    if ((prior.col(0).array() == iid_mle).all()) {
+      // Start away from a saturated asymptote, with half-response at half the maximum dose.
+      Eigen::MatrixXd start(4, 1);
+      start << -3.0, 0.0, std::log(2.0), 1.0;
+      const auto alt = findMAP<LL, PR>(&model, start, OPTIM_NO_FLAGS);
+      if (std::isfinite(alt.functionV) &&
+          (!std::isfinite(oR.functionV) || alt.functionV < oR.functionV - 1e-8))
+        oR = alt;
+      model.setEST(oR.max_parms);
+    }
+  }
   bmd_analysis rVal;
   double BMD = isExtra ? model.extra_riskBMDNC(BMR) : model.added_riskBMDNC(BMR);
 

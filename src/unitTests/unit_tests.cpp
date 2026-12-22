@@ -22,9 +22,64 @@
 #include "bmd_calculate.h"
 #include "bmds_helper.h"
 #include "functional_generalized.h"
+#include "normal_POLYNOMIAL_NC.h"
 #include "normal_POWER_NC.h"
 
 namespace {
+
+void dichotomous_ma_tail_test() {
+  constexpr int n = 200;
+  // The first model supports only the 10th through 75th percentiles.
+  std::vector<double> partial(2 * n), full(2 * n), mixture(2 * n);
+  for (int i = 0; i < n; ++i) {
+    partial[i] = i < 20 ? 0.0 : i > 150 ? INFINITY : double(i);
+    full[i] = i;
+    partial[n + i] = full[n + i] = double(i) / n;
+  }
+  partial[30] = partial[29];
+  const auto original = partial;
+  dichotomous_model_result a{}, b{};
+  a.dist_numE = b.dist_numE = n;
+  a.bmd_dist = partial.data();
+  b.bmd_dist = full.data();
+  dichotomous_model_result *models[] = {&a, &b};
+  double weights[] = {0.5, 0.5};
+  dichotomousMA_result result{2, models, n, weights, mixture.data()};
+  build_dichotomous_ma_cdf(&result);
+  expect_true(partial == original);
+  expect_true(mixture[0] == 0 && mixture[n] == 0);
+  expect_true(weights[0] == 0.5 && weights[1] == 0.5);
+  expect_true(std::isnan(mixture[19]) && std::isnan(mixture[n + 19]));
+  expect_true(std::isnan(mixture[151]) && std::isnan(mixture[n + 151]));
+  for (int i : {20, 30, 100, 150}) {
+    expect_true(std::abs(mixture[n + i] - double(i) / n) < 1e-10);
+  }
+  dichotomousMA_analysis analysis{};
+  analysis.nmodels = 2;
+  BMDSMA_results summary{};
+  summary.BMD.resize(2);
+  summary.BMDL.resize(2);
+  summary.BMDU.resize(2);
+  collect_dichoMA_bmd_values(&analysis, &result, &summary, 0.05);
+  expect_true(summary.BMDL_MA == BMDS_MISSING && summary.BMDU_MA == BMDS_MISSING);
+  expect_true(std::abs(summary.BMD_MA - 100.0) < 1e-10);
+
+  // A small unresolved contribution can be narrower than one probability step.
+  weights[0] = 0.01;
+  weights[1] = 0.99;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::abs(mixture[n + 10] - (0.99 * 0.05 + 0.01 * 0.05)) < 1e-10);
+  expect_true(std::abs(mixture[n + 190] - (0.99 * 0.95 + 0.01 * 0.875)) < 1e-10);
+
+  // A missing profile has unknown probability, not zero probability.
+  for (int i = 0; i < n; ++i) partial[i] = 0.0;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::isnan(mixture[n + 100]));
+  weights[0] = 0.0;
+  weights[1] = 1.0;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::abs(mixture[n + 100] - 0.5) < 1e-10);
+}
 
 // Reject every gradient request so L-BFGS must fail and only SBPLX can finish.
 class FallbackMultistage : public dich_multistageNC {
@@ -170,6 +225,57 @@ void prior_mean_shift_test() {
   }
 }
 
+void continuous_profile_limits_test() {
+  python_continuous_analysis a{};
+  a.suff_stat = a.isIncreasing = true;
+  a.alpha = 0.05;
+  a.tail_prob = 0.01;
+  a.chains = 1;
+  a.prior_cols = 5;
+  auto fit = [&]() {
+    a.n = static_cast<int>(a.doses.size());
+    a.parms = static_cast<int>(a.prior.size()) / a.prior_cols;
+    python_continuous_model_result r{};
+    r.model = a.model;
+    r.nparms = a.parms;
+    r.dist_numE = 200;
+    r.parms.resize(r.nparms);
+    r.cov.resize(r.nparms * r.nparms);
+    r.bmd_dist.resize(2 * r.dist_numE);
+    pythonBMDSCont(&a, &r);
+    return r.bmdsRes;
+  };
+
+  // C100b: the equality solver exhausts its budget before the lower cutoff.
+  a.model = cont_model::polynomial;
+  a.degree = 4;
+  a.disttype = normal;
+  a.BMD_type = CONTINUOUS_BMD_REL_DEV;
+  a.BMR = 0.05;
+  a.doses = {0, 62.5, 125, 250, 500};
+  a.Y = {24.3, 27, 31.4, 39.3, 54.2};
+  a.sd = {4.93, 3.16, 7.05, 13.2, 25.8};
+  a.n_group = {10, 10, 10, 10, 10};
+  a.prior.assign(18, 0);
+  a.prior.insert(a.prior.end(), {-1e6, -1e6, -1e6, -1e6, -1e6, -18, 1e6, 1e6, 1e6, 1e6, 1e6, 18});
+  expect_true(std::abs(fit().BMDL - 2.397059) < 0.001);
+
+  // C101b: upper refinement can fail after a valid lower crossing.
+  a.model = cont_model::power;
+  a.degree = 0;
+  a.disttype = normal_ncv;
+  a.BMD_type = CONTINUOUS_BMD_STD_DEV;
+  a.BMR = 1;
+  a.doses = {0, 0.156, 0.312, 0.625, 1.25, 2.5};
+  a.Y = {65.3, 74, 77.3, 81.3, 87.5, 92.67};
+  a.sd = {10.18253407, 9.550078534, 16.98143104, 9.834683523, 14.60972279, 8.04};
+  a.n_group = {10, 10, 10, 10, 10, 9};
+  a.prior.assign(15, 0);
+  a.prior[7] = 1;
+  a.prior.insert(a.prior.end(), {-100, -10000, 1, -18, -18, 100, 10000, 18, 18, 18});
+  expect_true(std::abs(fit().BMDL - 0.948854) < 0.001);
+}
+
 void continuous_variance_rescaling_test() {
   constexpr double background = 4.0;
   constexpr double max_dose = 8.0;
@@ -183,6 +289,10 @@ void continuous_variance_rescaling_test() {
     RescaleContinuousModel<IDPrior>(
         model_type, &prior, &restored, max_dose, background, true, false, is_const_var
     );
+    const Eigen::MatrixXd expected_mean = background * model.mean(parameters, doses);
+    if (!model.mean(restored, doses * max_dose).isApprox(expected_mean)) {
+      throw std::runtime_error("Restoring response units must multiply the mean by background");
+    }
     const Eigen::MatrixXd expected = background * background * model.variance(parameters, doses);
     if (!model.variance(restored, doses * max_dose).isApprox(expected)) {
       throw std::runtime_error(
@@ -202,6 +312,14 @@ void continuous_variance_rescaling_test() {
   normalEXPONENTIAL_BMD_NC exp3(responses, doses, false, false, NORMAL_EXP3_UP);
   const Eigen::MatrixXd exp3_parameters{{2.0}, {1.0}, {0.0}, {1.0}, {1.5}, {std::log(2.0)}};
   check(exp3, cont_model::exp_3, exp3_parameters, false);
+
+  normalPOLYNOMIAL_BMD_NC poly_cv(responses, doses, false, true, 2);
+  const Eigen::MatrixXd poly_cv_parameters{{2.0}, {1.0}, {0.5}, {std::log(2.0)}};
+  check(poly_cv, cont_model::polynomial, poly_cv_parameters, true);
+
+  normalPOLYNOMIAL_BMD_NC poly_ncv(responses, doses, false, false, 3);
+  const Eigen::MatrixXd poly_ncv_parameters{{2.0}, {1.0}, {0.5}, {-0.1}, {1.5}, {std::log(2.0)}};
+  check(poly_ncv, cont_model::polynomial, poly_ncv_parameters, false);
 }
 
 void loud_lognormal_prior_test() {
@@ -263,6 +381,47 @@ void efsa_lognormal_sd_test() {
   }
 }
 
+void dichotomous_mle_profile_test() {
+  // D109b: the fitted upper asymptote is nearly one.
+  Eigen::MatrixXd hill_y{{0., 50.}, {3., 50.}, {2., 49.}, {9., 50.}};
+  Eigen::MatrixXd hill_x{{0.}, {229.8 / 1038.}, {489.3 / 1038.}, {1.}};
+  Eigen::MatrixXd prior{
+      {0., 0., 0., -18., 18.},
+      {0., 0., 0., -18., 18.},
+      {0., 0., 0., -18., 18.},
+      {0., 1., 0., 1., 18.}
+  };
+  for (bool extra : {false, true}) {
+    auto fit = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
+        hill_y, hill_x, prior, std::vector<bool>(4, false), std::vector<double>(4), 0, 0.1, extra,
+        0.025, 0.02
+    );
+    expect_true(std::abs(fit.BMD_CDF.inv(0.05) * 1038 - 311.916) < 0.1);
+  }
+
+  // D30b: the steep Hill profile needs a start above the unit slope.
+  hill_y << 2., 193., 2., 93., 3., 100., 20., 90.;
+  hill_x << 0., 0.78 / 3.14, 1.57 / 3.14, 1.;
+  auto steep = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
+      hill_y, hill_x, prior, std::vector<bool>(4, false), std::vector<double>(4), 0, 0.1, false,
+      0.025, 0.02
+  );
+  expect_true(std::abs(steep.BMD_CDF.inv(0.05) * 3.14 - 1.657) < 0.01);
+
+  // D116b: a negative linear coefficient is valid, negative probabilities are not.
+  Eigen::MatrixXd y{{0., 10.}, {0., 10.}, {0., 10.}, {2., 10.}, {10., 10.}, {10., 10.}};
+  Eigen::MatrixXd x{{0.}, {0.156 / 2.5}, {0.312 / 2.5}, {0.25}, {0.5}, {1.}};
+  prior.conservativeResize(3, 5);
+  prior(1, 4) = prior(2, 4) = 10000;
+  auto fit = bmd_analysis_DNC<dich_multistageNC, IDPrior>(
+      y, x, prior, std::vector<bool>(3, false), std::vector<double>(3), 2, 0.1, true, 0.025, 0.02
+  );
+  for (double count : fit.expected) expect_true(count >= 0 && count <= 10);
+  expect_true(fit.MAP_ESTIMATE(1, 0) < 0);
+  expect_true(std::abs(fit.MAP - 7.305535) < 1e-4);
+  expect_true(std::abs(fit.BMD_CDF.inv(0.05) * 2.5 - 0.288188) < 1e-3);
+}
+
 void nctr_convergence_test() {
   expect_true(nctr_converged(nlopt::SUCCESS, 1.0));
   expect_true(nctr_converged(nlopt::XTOL_REACHED, 0.0));
@@ -278,6 +437,8 @@ void nctr_convergence_test() {
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
   nctr_convergence_test();
+  dichotomous_mle_profile_test();
+  dichotomous_ma_tail_test();
   multistage_optimizer_fallback_test();
   dichotomous_estimate_test();
   added_risk_bounds_test();
@@ -286,6 +447,7 @@ int run_all_unitTests() {
   prior_mean_shift_test<IDPrior>();
   prior_mean_shift_test<IDPriorMCMC>();
   continuous_variance_rescaling_test();
+  continuous_profile_limits_test();
   efsa_lognormal_sd_test();
   loud_lognormal_prior_test();
   objfunc_test();

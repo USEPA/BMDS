@@ -220,14 +220,10 @@ Eigen::MatrixXd rescale_parms(
       parms(1, 0) *= pow(1 / max_dose, parms(2, 0));
       break;
     case cont_model::polynomial:
-
-      for (int i = 1; i <= degree; i++) {
-        parms(i, 0) *= pow(1 / max_dose, i);
+      for (int i = 0; i <= degree; i++) {
+        parms(i, 0) *= bkground * pow(1 / max_dose, i);
       }
-      if (!is_logNormal) {
-        parms(parms.rows() - 1, 0) += 2 * log(bkground);
-      }
-      return parms;
+      break;
     case cont_model::funl:
       parms(0, 0) *= bkground;
       parms(1, 0) *= bkground;

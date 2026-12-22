@@ -608,12 +608,6 @@ double zeroin(
     double ax, double bx, double tol, double (*f)(int, double[], double, double), int nparm,
     double Parms[], double ck
 );
-double zeroin_nested(
-    double ax, double bx, double tol,
-    double (*f)(std::vector<double> &, double, double, struct nestedObjData *),
-    std::vector<double> &Parms, double ck, struct nestedObjData *objData
-);
-
 double BMD_func(int n, double p[], double x, double ck);
 
 double getclmt(
@@ -667,24 +661,15 @@ void NCTR_probs(
     std::vector<std::vector<double>> &gradij, struct nestedObjData *objData
 );
 
-double opt_nlogistic(std::vector<double> &p, struct nestedObjData *data);
+double opt_nlogistic(std::vector<double> &p, struct nestedObjData *data, bool refine = false);
 bool nctr_converged(int status, double objective);
-bool opt_nctr(std::vector<double> &p, struct nestedObjData *data);
+bool opt_nctr(std::vector<double> &p, struct nestedObjData *data, bool refine = false);
 
 double objfunc_nlogistic_ll(const std::vector<double> &p, std::vector<double> &grad, void *data);
 double objfunc_nctr_ll(const std::vector<double> &p, std::vector<double> &grad, void *data);
 
 double nestedInequalityConstraint(
     const std::vector<double> &x, std::vector<double> &grad, void *data
-);
-
-void Nlogist_BMD(
-    struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes, double smin,
-    double smax, double sijfixed, double xmax, struct nestedObjData *objData
-);
-void Nctr_BMD(
-    struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes, double smin,
-    double smax, double sijfixed, double xmax, struct nestedObjData *objData
 );
 
 void Nlogist_vcv(
@@ -698,9 +683,6 @@ void NCTR_vcv(
 
 void Nlogist_grad(std::vector<double> &p, struct nestedObjData *objData, std::vector<double> &grad);
 void NCTR_grad(std::vector<double> &p, struct nestedObjData *objData, std::vector<double> &grad);
-
-double BMDL_func_nlog(std::vector<double> &p, double D, double gtol, struct nestedObjData *objData);
-double BMDL_func_nctr(std::vector<double> &p, double D, double gtol, struct nestedObjData *objData);
 
 double QCHISQ(double p, int m);
 double CHISQ(double x, int m);
@@ -735,13 +717,6 @@ void Nlogist_Predict(
 );
 void NCTR_Predict(
     const std::vector<double> &parms, struct nestedObjData *objData, std::vector<double> &P
-);
-
-double calcNlogisticCLs(
-    double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
-);
-double calcNCTRCLs(
-    double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
 );
 
 void SortNestedData(

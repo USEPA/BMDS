@@ -33,6 +33,7 @@
 
 #include <iostream>
 #include <nlopt.hpp>
+#include <type_traits>
 
 #include "IDPrior.h"
 #include "binomModels.h"
@@ -42,6 +43,8 @@
 #  define statmodH
 
 using namespace std;
+
+class normalPOLYNOMIAL_BMD_NC;
 
 struct optimizationResult {
   nlopt::result result;
@@ -82,7 +85,7 @@ class statModel {
   Eigen::MatrixXd gradient(Eigen::MatrixXd v);
   //////////////////////////////////////////////////////////////////////
 
-  double negPenLike(Eigen::MatrixXd x) {
+  double negPenLike(Eigen::MatrixXd x, bool include_prior = true) {
     ///////////////////////////////////////////
     for (int i = 0; i < isFixed.size(); i++) {
       if (isFixed[i]) {
@@ -91,7 +94,7 @@ class statModel {
     }
     ///////////////////////////////////////////
     double a = log_likelihood.negLogLikelihood(x);
-    double b = prior_model.neg_log_prior(x);
+    double b = include_prior ? prior_model.neg_log_prior(x) : 0.0;
     return a + b;  // log_likelihood.negLogLikelihood(x) + prior_model.neg_log_prior(x);
   };
 
@@ -167,9 +170,19 @@ Eigen::MatrixXd statModel<LL, PR>::gradient(Eigen::MatrixXd v) {
   Eigen::MatrixXd hvector = v;
   Eigen::MatrixXd g(log_likelihood.nParms(), 1);
 
+  // NLopt enforces coefficient bounds. For constant-variance polynomial MLEs,
+  // a central difference across zero must not include the prior's boundary penalty.
+  bool likelihood_only = false;
+  if constexpr (std::is_same_v<LL, normalPOLYNOMIAL_BMD_NC>) {
+    likelihood_only =
+        log_likelihood.isConstVar() && (prior_model.prior_spec.col(0).array() == iid_mle).all();
+  }
+
   for (int i = 0; i < log_likelihood.nParms(); i++) {
     x = v(i, 0);
-    if (fabs(x) > DBL_EPSILON) {
+    if (likelihood_only) {
+      h[i] = std::cbrt(DBL_EPSILON) * (std::max)(1.0, std::abs(x));
+    } else if (fabs(x) > DBL_EPSILON) {
       h[i] = mpres * (fabs(x));
       temp = x + h[i];
       h[i] = temp - x;
@@ -183,10 +196,10 @@ Eigen::MatrixXd statModel<LL, PR>::gradient(Eigen::MatrixXd v) {
     x = v(i, 0);
     // add h
     hvector(i, 0) = x + h[i];
-    f1 = negPenLike(hvector);
+    f1 = negPenLike(hvector, !likelihood_only);
     // subtract h
     hvector(i, 0) = x - h[i];
-    f2 = negPenLike(hvector);
+    f2 = negPenLike(hvector, !likelihood_only);
     // estimate the derivative
     g(i, 0) = (f1 - f2) / (2.0 * h[i]);
     hvector(i, 0) = x;

@@ -132,6 +132,8 @@ void estimate_ma_laplace(
     dichotomousMA_analysis *MA, dichotomous_analysis *DA, dichotomousMA_result *res
 );
 
+void build_dichotomous_ma_cdf(dichotomousMA_result *res);
+
 /* Function: estimate_sm_laplace
  * Purpose:  This function performs a single model estimate for dichotomous data  This is done using
  * Laplace estimation. Input  :

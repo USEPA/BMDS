@@ -405,6 +405,35 @@ def test_variance(cdataset2):
     assert result.parameters.names == ["a", "b", "c", "d", "log-alpha"]
 
 
+@pytest.mark.parametrize("increasing", [True, False])
+@pytest.mark.parametrize(
+    "changes, bmr, expected",
+    [
+        # x² - 3x initially moves in the opposite direction.
+        ([0, -2, -2, 0, 4], 1, (3 + np.sqrt(13)) / 2),
+        # 4x - x² reaches the target at both 1 and 3, then returns to control.
+        ([0, 3, 4, 3, 0], 3, 1),
+    ],
+)
+def test_polynomial_first_adverse_crossing(increasing, changes, bmr, expected):
+    dataset = pybmds.ContinuousDataset(
+        doses=[0, 1, 2, 3, 4],
+        ns=[20] * 5,
+        means=[10 + (change if increasing else -change) for change in changes],
+        stdevs=[0.5] * 5,
+    )
+    settings = dict(
+        degree=2,
+        disttype=DistType.normal,
+        priors=PriorClass.frequentist_unrestricted,
+        is_increasing=increasing,
+        bmr_type=ContinuousRiskType.AbsoluteDeviation,
+        bmr=bmr,
+    )
+    result = continuous.Polynomial(dataset, settings).execute()
+    assert result.bmd == pytest.approx(expected, abs=0.001)
+
+
 def test_continuous_polynomial(cdataset2):
     # compare bmd, bmdl, bmdu, aic values
     for degree, bmd_values, aic in [
