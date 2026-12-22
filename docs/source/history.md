@@ -14,6 +14,10 @@
 * Added Cochran Armitage trend test for dichotomous and cancer/multitumor data
 * Added Jonckheere-Terpstra trend test for continuous data
 * Added additional plotting functionality for nested dichotomous data
+* Added “Generate analysis fingerprint” function to allow users to generate unique digital fingerprints for completed analyses
+* Added multiple new validation checks for modeling input data
+* Multiple small bug fixes
+
 
 
 ### Version 25.1
@@ -50,6 +54,13 @@
 * Added additional continuous models for LOUD Bayesian model averaging analyses
 * Added goodness of fit statistic for LOUD Bayesian model averaging 
 * Fixed p-value bug for permutation and exact Jonckheere-Terpstra trend test
+* Updated multiple optimization algorithms to improve model fitting and dichotomous and continuous profile likelihood bounds
+* Improved parameter-fixing, optimization bounds, and profile-likelihood confidence interval calculations for nested dichotomous models
+* Improved BMDL/BMDU optimizations for multitumor model
+* Improved validation tests in Python and C++ code
+* Fixes memory leaks in C++ code
+* Multiple small bug fixes
+
 
 ### Version 25.2 
 

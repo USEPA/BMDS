@@ -535,7 +535,8 @@ void calcParmCIs_dicho(struct dichotomous_model_result *res, struct BMDS_results
 void calcParmCIs_cont(struct continuous_model_result *res, struct BMDS_results *bmdsRes);
 
 void bmdsConvertSStat(
-    struct continuous_analysis *ca, struct continuous_analysis *newCA, bool clean
+    struct continuous_analysis *ca, struct continuous_analysis *newCA, bool clean,
+    Eigen::MatrixXd *logStats = nullptr
 );
 
 void calcTestsOfInterest(struct continuous_AOD *aod);
@@ -607,12 +608,6 @@ double zeroin(
     double ax, double bx, double tol, double (*f)(int, double[], double, double), int nparm,
     double Parms[], double ck
 );
-double zeroin_nested(
-    double ax, double bx, double tol,
-    double (*f)(std::vector<double> &, double, double, struct nestedObjData *),
-    std::vector<double> &Parms, double ck, struct nestedObjData *objData
-);
-
 double BMD_func(int n, double p[], double x, double ck);
 
 double getclmt(
@@ -666,23 +661,15 @@ void NCTR_probs(
     std::vector<std::vector<double>> &gradij, struct nestedObjData *objData
 );
 
-double opt_nlogistic(std::vector<double> &p, struct nestedObjData *data);
-double opt_nctr(std::vector<double> &p, struct nestedObjData *data);
+double opt_nlogistic(std::vector<double> &p, struct nestedObjData *data, bool refine = false);
+bool nctr_converged(int status, double objective);
+bool opt_nctr(std::vector<double> &p, struct nestedObjData *data, bool refine = false);
 
 double objfunc_nlogistic_ll(const std::vector<double> &p, std::vector<double> &grad, void *data);
 double objfunc_nctr_ll(const std::vector<double> &p, std::vector<double> &grad, void *data);
 
 double nestedInequalityConstraint(
     const std::vector<double> &x, std::vector<double> &grad, void *data
-);
-
-void Nlogist_BMD(
-    struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes, double smin,
-    double smax, double sijfixed, double xmax, struct nestedObjData *objData
-);
-void Nctr_BMD(
-    struct python_nested_analysis *pyAnal, struct python_nested_result *pyRes, double smin,
-    double smax, double sijfixed, double xmax, struct nestedObjData *objData
 );
 
 void Nlogist_vcv(
@@ -696,9 +683,6 @@ void NCTR_vcv(
 
 void Nlogist_grad(std::vector<double> &p, struct nestedObjData *objData, std::vector<double> &grad);
 void NCTR_grad(std::vector<double> &p, struct nestedObjData *objData, std::vector<double> &grad);
-
-double BMDL_func_nlog(std::vector<double> &p, double D, double gtol, struct nestedObjData *objData);
-double BMDL_func_nctr(std::vector<double> &p, double D, double gtol, struct nestedObjData *objData);
 
 double QCHISQ(double p, int m);
 double CHISQ(double x, int m);
@@ -735,13 +719,6 @@ void NCTR_Predict(
     const std::vector<double> &parms, struct nestedObjData *objData, std::vector<double> &P
 );
 
-double calcNlogisticCLs(
-    double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
-);
-double calcNCTRCLs(
-    double xa, double xb, std::vector<double> &pint, struct nestedObjData *objData, bool isLower
-);
-
 void SortNestedData(
     const std::vector<int> &GrpSize, std::vector<double> &Xi, std::vector<double> &Ls,
     std::vector<double> &Yp, std::vector<double> &Yn, std::vector<double> &Lsc, bool sortByLsc
@@ -749,9 +726,8 @@ void SortNestedData(
 
 void bridge_sample(
     Eigen::MatrixXd &R, const Eigen::MatrixXd &mu, const struct fitInput *loudIn,
-    struct fitResult *loudOut,
-    //    Eigen::VectorXd (*model_fun)(const Eigen::VectorXd &, const Eigen::MatrixXd &X),
-    Eigen::MatrixXd &priorr, std::vector<bool> &isNegative
+    struct fitResult *loudOut, Eigen::MatrixXd &priorr, std::vector<bool> &isNegative,
+    long base_seed
 );
 
 double pivotal_pvalue(
@@ -856,13 +832,13 @@ void BMDS_ENTRY_API __stdcall pythonBMDSNested(
 void additional_dicho_calcs(
     struct dichotomous_analysis *anal, struct dichotomous_model_result *res,
     struct dichotomous_GOF *gof, struct BMDS_results *bmdsRes, struct dicho_AOD *bmdsAOD,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov = nullptr
 );
 
 void additional_cont_calcs(
     struct continuous_analysis *GOFanal, struct continuous_model_result *res,
     struct continuous_GOF *gof, struct BMDS_results *bmdsRes, struct continuous_AOD *bmdsAOD,
-    bool *countAllParmsOnBoundary, bool *isLoud
+    bool *countAllParmsOnBoundary, bool *isLoud, const Eigen::MatrixXd *fit_cov = nullptr
 );
 void continuous_expectation_LOUD(
     const continuous_analysis *CA, const continuous_model_result *MR,
@@ -893,11 +869,15 @@ double getQVals(
     int datatype
 );
 
-void calcLoudWeights(std::vector<double> &weights, std::vector<bool> &isValid);
+void calcLoudWeights(
+    std::vector<double> &weights, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
+);
 
 void calcLoudPosteriors(
     std::vector<double> &waic, std::vector<double> &int_factor,
-    std::vector<double> &posterior_probs, int weightOption, std::vector<bool> &isValid
+    std::vector<double> &posterior_probs, int weightOption, const std::vector<bool> &isValid,
+    const std::vector<double> &modelPriors
 );
 
 struct fitInput createFitInput(

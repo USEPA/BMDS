@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import abc
 import logging
-from typing import TYPE_CHECKING, NamedTuple, Self
+from typing import TYPE_CHECKING, Literal, NamedTuple, Self
 
 import numpy as np
 import pandas as pd
@@ -350,6 +350,19 @@ class BmdModelAveraging(abc.ABC):
         self.settings = self.get_model_settings(initial_settings)
         self.results: BaseModel | None = None
 
+    def _model_weights(self) -> np.ndarray:
+        """Normalize session weights after selecting and ordering eligible models."""
+        weights = np.asarray(self.session.ma_weights, dtype=float)
+        self.session._validate_ma_weights(weights)
+        if weights.shape == (len(self.session.models),):
+            weights = weights[[self.session.models.index(model) for model in self.models]]
+        elif weights.shape != (len(self.models),):
+            raise ValueError("Model weights must match the session or eligible models.")
+        total = weights.sum()
+        if total == 0:
+            raise ValueError("Eligible models must have at least one positive weight.")
+        return weights / total
+
     @abc.abstractmethod
     def get_model_settings(self, settings: InputModelSettings) -> BaseModel: ...
 
@@ -394,6 +407,8 @@ class BmdModelAveraging(abc.ABC):
 
 
 class BmdModelAveragingSchema(BaseModel):
+    weight_option: Literal[1, 2, 3] = 1
+
     @classmethod
     def get_subclass(cls, dtype: Dtype) -> Self:
         from .cma import BmdModelAveragingContinuousSchema

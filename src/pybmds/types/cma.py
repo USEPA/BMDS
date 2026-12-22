@@ -1,4 +1,3 @@
-import warnings
 from typing import Self
 
 import numpy as np
@@ -10,6 +9,7 @@ from ..models.continuous import BmdModelContinuous
 from .common import (
     clean_array,
     inspect_cpp_obj,
+    loud_loglikelihood,
     valid_bmdscore_draw_mask,
     valid_bmdscore_draw_rows,
     valid_bmdscore_draws,
@@ -114,7 +114,14 @@ class ContinuousModelAverage:
         result.dist_numE = 200
 
         result.post_probs = [0.0] * result.nmodels
-        result.models = [bmdscore.python_continuous_model_result() for _ in range(result.nmodels)]
+        models_list = []
+        for n_parms in average.nparms:
+            model_res = bmdscore.python_continuous_model_result()
+            model_res.nparms = n_parms
+            model_res.parms = [0.0] * n_parms
+            model_res.cov = [0.0] * (n_parms * n_parms)
+            models_list.append(model_res)
+        result.models = models_list
 
         result.bmdsRes = bmdsRes
 
@@ -225,33 +232,6 @@ class ContinuousModelAverageResult(ModelAverageResult):
         return draws.reshape(n_chains, n // n_chains)
 
     @staticmethod
-    def _loud_weights(scores: list[float]) -> np.ndarray:
-        scores = np.asarray(scores, dtype=float)
-        valid = np.isfinite(scores) & (scores != constants.BMDS_BLANK_VALUE)
-        weights = np.zeros(scores.size, dtype=float)
-        if not valid.any():
-            return np.full(scores.size, constants.BMDS_BLANK_VALUE, dtype=float)
-        finite_scores = scores[valid]
-        weights[valid] = np.exp(finite_scores - finite_scores.max())
-        weights_sum = weights.sum()
-        if weights_sum <= 0 or not np.isfinite(weights_sum):
-            return np.full(scores.size, constants.BMDS_BLANK_VALUE, dtype=float)
-        return weights / weights_sum
-
-    @classmethod
-    def _loud_posteriors(cls, posteriors: np.ndarray, waics: list[float]) -> np.ndarray:
-        posteriors = np.asarray(posteriors, dtype=float)
-        valid = (
-            np.isfinite(posteriors)
-            & (posteriors != constants.BMDS_BLANK_VALUE)
-            & (posteriors >= 0)
-            & (posteriors <= 1)
-        )
-        if valid.any() and np.isclose(posteriors[valid].sum(), 1.0):
-            return posteriors
-        return cls._loud_weights(waics)
-
-    @staticmethod
     def _combined_loud_result(result):
         combined = getattr(result, "combinedLoudRes", None)
         if combined is not None and np.asarray(getattr(combined, "BMD", []), dtype=float).size:
@@ -314,7 +294,8 @@ class ContinuousModelAverageResult(ModelAverageResult):
             lr = cls._combined_loud_result(m)
             model_p_values.append(float(getattr(lr, "pval", constants.BMDS_BLANK_VALUE)))
             model_waics.append(float(getattr(lr, "waic", constants.BMDS_BLANK_VALUE)))
-            model_loglikelihoods.append(float(getattr(lr, "ll", constants.BMDS_BLANK_VALUE)))
+            nll = float(getattr(lr, "ll", constants.BMDS_BLANK_VALUE))
+            model_loglikelihoods.append(loud_loglikelihood(nll))
             bmd_draws, parm_draws = cls._loud_draws(lr, n_chains)
             bmd_draws, parm_draws = cls._apply_paired_valid_draw_mask(bmd_draws, parm_draws)
             model_bmd.append(bmd_draws)
@@ -324,7 +305,6 @@ class ContinuousModelAverageResult(ModelAverageResult):
         posteriors = np.asarray(analysis.result.post_probs, dtype=float)
         if posteriors.size == 0:
             raise RuntimeError("C++ MA did not populate post_probs (empty).")
-        posteriors = cls._loud_posteriors(posteriors, model_waics)
 
         bmdsRes = analysis.result.bmdsRes
         bmds = np.asarray([bmdsRes.BMDL_MA, bmdsRes.BMD_MA, bmdsRes.BMDU_MA], dtype=float)
@@ -479,16 +459,15 @@ class ContinuousModelAverageResult(ModelAverageResult):
 
         extra_values = [summary.bmd] if summary.bmd >= 0 else []
         dr_x = model.dataset.dose_linspace(extra_values=extra_values)
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message=".*invalid value encountered.*")
-            warnings.filterwarnings("ignore", message=".*divide by zero encountered.*")
-            dr_y = clean_array(model.dr_curve(dr_x, parameters.values))
-
         xs = np.asarray([summary.bmdl, summary.bmd, summary.bmdu], dtype=float)
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message=".*invalid value encountered.*")
-            warnings.filterwarnings("ignore", message=".*divide by zero encountered.*")
-            critical_ys = clean_array(model.dr_curve(xs, parameters.values))
+        params = parameters.values
+        if (np.isfinite(params) & (params != constants.BMDS_BLANK_VALUE)).all():
+            with np.errstate(invalid="ignore", divide="ignore"):
+                dr_y = clean_array(model.dr_curve(dr_x, params))
+                critical_ys = clean_array(model.dr_curve(xs, params))
+        else:
+            dr_y = np.full_like(dr_x, constants.BMDS_BLANK_VALUE)
+            critical_ys = np.full_like(xs, constants.BMDS_BLANK_VALUE)
         critical_ys[critical_ys <= 0] = constants.BMDS_BLANK_VALUE
 
         plotting = ContinuousPlotting(

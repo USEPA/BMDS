@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "cmodeldefs.h"
+#include "prior_validation.h"
 
 // IDPrior
 // Creates a class where each parameter specified is given an independent
@@ -43,15 +44,12 @@ class IDPrior {
  public:
   IDPrior(IDPrior &M) { prior_spec = M.prior_spec; }
 
-  // Binomial Prior Coinstructor
-  IDPrior(Eigen::MatrixXd tP)
-      : prior_spec(tP) {
-          // TODO: do some error checking to make sure you are passing in
-          // the correct size matrix and that the bounds make sense in relation
-          // to the mean.
-        };
+  IDPrior(const Eigen::MatrixXd &tP) { set_prior(tP); }
 
-  void set_prior(Eigen::MatrixXd tP) { prior_spec = tP; }
+  void set_prior(const Eigen::MatrixXd &tP) {
+    bmds::validate_prior(tP);
+    prior_spec = tP;
+  }
   double neg_log_prior(Eigen::MatrixXd theta);
   Eigen::MatrixXd log_prior(Eigen::MatrixXd theta);
   Eigen::MatrixXd prior_mean();
@@ -94,13 +92,13 @@ class IDPrior {
       switch (prior_iidtype(prior_spec(parm, 0))) {
         case prior_iidtype::iid_normal:
           if (prior_spec(parm, 1) + scale > prior_spec(parm, 3) &&
-              prior_spec(parm, 1) + scale < prior_spec(parm, 3)) {
+              prior_spec(parm, 1) + scale < prior_spec(parm, 4)) {
             prior_spec(parm, 1) += scale;
           }
           break;
         case prior_iidtype::iid_lognormal:
           if (exp(prior_spec(parm, 1) + scale) > prior_spec(parm, 3) &&
-              exp(prior_spec(parm, 1) + scale) < prior_spec(parm, 3)) {
+              exp(prior_spec(parm, 1) + scale) < prior_spec(parm, 4)) {
             prior_spec(parm, 1) += scale;
           }
           break;

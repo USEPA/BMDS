@@ -118,8 +118,6 @@ double start_distanceLN(unsigned n, const double *b, double *grad, void *data) {
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       return model->bmd_start_hybrid_extra(n, b, grad, data);
       break;
-    case CONTINUOUS_BMD_HYBRID_ADDED:
-      break;
     default:
       return 0.0;
   }
@@ -200,8 +198,6 @@ Eigen::MatrixXd lognormalLLModel::starting_value(
       x = bmd_start_hybrid_extra_clean(x, BMRF, BMD, isInc, tail_prob);
 
       break;
-    case CONTINUOUS_BMD_HYBRID_ADDED:
-      break;
     default:
       break;
   }
@@ -238,8 +234,6 @@ double lognormalLLModel::equality_boundG(
       break;
     case CONTINUOUS_BMD_HYBRID_EXTRA:
       returnV = bmd_hybrid_extra_bound(theta, BMD, BMRF, isInc, tail_prob);
-      break;
-    case CONTINUOUS_BMD_HYBRID_ADDED:
       break;
     default:
       break;

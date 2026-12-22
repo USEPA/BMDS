@@ -275,33 +275,24 @@ double lognormalPOLYNOMIAL_BMD_NC::bmd_start_stddev(
     unsigned n, const double *b, double *grad, void *data
 ) {
   // key off of mu in this one
-  start_data *sdata = (start_data *)data;
+  const auto *sdata = static_cast<const start_dataLN *>(data);
   Eigen::MatrixXd theta = sdata->theta;
-  if (!sdata->isIncreasing) sdata->BMRF *= -1.0;
-
   Eigen::MatrixXd d(2, 1);
   d << 0.0, sdata->BMD;
   Eigen::MatrixXd theta_2 = theta;
   for (int i = 0; i < n; i++) {
     theta_2(i, 0) = b[i];
   }
-  Eigen::MatrixXd mu = mean(theta_2, d);
-  mu = exp(mu.array());
-
-  //	Eigen::MatrixXd md = fabs(exp(log(mu(0,0)) + BMRF * pow(t, 0.5)) - mu(0,0));
-  double temp = fabs(mu(1, 0) - mu(0, 0)) / mu(0, 0);
-  if (sdata->isIncreasing)
-    temp = temp + 1;
-  else
-    temp = 1 - temp;
-  ;
-
-  temp = 2.0 * log(log(temp) / sdata->BMRF);
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = sdata->isIncreasing ? sdata->BMRF : -sdata->BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  if (!(sigma > 0.0)) return INFINITY;
+  const double log_variance = 2.0 * log(sigma);
 
   double returnV = 0.0;
 
   // compute the squared Euclidean Distance
-  returnV += pow(temp - theta(n - 1, 0), 2.0);  // variance parameter
+  returnV += pow(log_variance - theta(n - 1, 0), 2.0);  // variance parameter
   for (int i = 0; i < n - 1; i++) {
     returnV += pow(theta(i, 0) - b[i], 2.0);
   }
@@ -312,28 +303,17 @@ double lognormalPOLYNOMIAL_BMD_NC::bmd_start_stddev(
 std::vector<double> lognormalPOLYNOMIAL_BMD_NC::bmd_start_stddev_clean(
     std::vector<double> x, double BMRF, double BMD, bool isIncreasing
 ) {
-  if (!isIncreasing) BMRF *= -1.0;
-
   // key off of the std dev in this one
   Eigen::MatrixXd d(2, 1);
   d << 0.0, BMD;
   Eigen::MatrixXd theta_2(x.size(), 1);
-  ;
   for (int i = 0; i < x.size(); i++) {
     theta_2(i, 0) = x[i];
   }
-  Eigen::MatrixXd mu = mean(theta_2, d);
-  mu = exp(mu.array());
-
-  double temp = fabs(mu(1, 0) - mu(0, 0)) / mu(0, 0);
-  if (isIncreasing)
-    temp = temp + 1;
-  else
-    temp = 1 - temp;
-
-  temp = 2.0 * log(log(temp) / BMRF);
-
-  x[x.size() - 1] = temp;
+  const Eigen::MatrixXd mu = mean(theta_2, d);
+  const double signed_bmr = isIncreasing ? BMRF : -BMRF;
+  const double sigma = (mu(1, 0) - mu(0, 0)) / signed_bmr;
+  x[x.size() - 1] = 2.0 * log(sigma);
   return x;
 }
 
@@ -531,9 +511,6 @@ double lognormalPOLYNOMIAL_BMD_NC::bmd_absolute_bound(
 double lognormalPOLYNOMIAL_BMD_NC::bmd_stdev_bound(
     Eigen::MatrixXd theta, double BMD, double BMRF, bool isIncreasing
 ) {
-  if (!isIncreasing) {
-    BMRF *= -1.0;
-  }
   Eigen::MatrixXd d(1, 1);
   d(0, 0) = 0.0;
   Eigen::MatrixXd temp = variance(theta, d);
@@ -690,7 +667,6 @@ double lognormalPOLYNOMIAL_BMD_NC::bmd_absolute(
 double lognormalPOLYNOMIAL_BMD_NC::bmd_stdev(
     Eigen::MatrixXd theta, double BMRF, bool isIncreasing
 ) {
-  if (!isIncreasing) BMRF *= -1.0;
   Eigen::MatrixXd d(1, 1);
   d(0, 0) = 0.0;
   Eigen::MatrixXd temp = variance(theta, d);

@@ -32,7 +32,7 @@ double LOGISTIC_BMD_ADDED_NC_INEQUALITY(Eigen::MatrixXd theta, void* data) {
 
   double a = LOGISTIC_A(theta(0, 0));
   double Z = LOGISTIC_ADDED_Z(a, BMR);
-  Z = pow(Z, a) / pow(BMD, a);
+  Z = Z / BMD;
   double rV = 0.0;
 
   rV = (geq) ? inequality - Z : Z - inequality;

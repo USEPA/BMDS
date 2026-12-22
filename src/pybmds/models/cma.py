@@ -17,17 +17,8 @@ class BmdModelAveragingContinuous(BmdModelAveraging):
             return ContinuousModelSettings.model_validate(settings)
 
     def execute(self) -> ContinuousModelAverageResult:
-        model_indexes = [self.session.models.index(model) for model in self.models]
-        model_weights = np.asarray(self.session.ma_weights, dtype=float)
-        if model_weights.size == len(self.session.models):
-            model_weights = model_weights[model_indexes]
-            model_weights = model_weights / model_weights.sum()
-        elif model_weights.size != len(self.models):
-            model_weights = model_weights[model_indexes]
-            model_weights = model_weights / model_weights.sum()
-
         self.structs = ContinuousModelAverage(
-            self.session.dataset, self.models, model_weights, self.session.weight_option
+            self.session.dataset, self.models, self._model_weights(), self.session.weight_option
         )
         avg = self.structs.average  # python_continuousMA_analysis
         n = int(avg.nmodels)
@@ -94,7 +85,10 @@ class BmdModelAveragingContinuous(BmdModelAveraging):
         ):
             results = results.without_loud_draws()
         return BmdModelAveragingContinuousSchema(
-            settings=self.settings, model_indexes=model_indexes, results=results
+            settings=self.settings,
+            model_indexes=model_indexes,
+            results=results,
+            weight_option=session.weight_option,
         )
 
 

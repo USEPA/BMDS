@@ -21,6 +21,18 @@ def loud_dma_dataset():
 
 
 class TestDichotomousMa:
+    def test_bayesian_marginal_likelihood_reproduces_model_weights(self, ddataset2):
+        session = pybmds.Session(ddataset2)
+        for model in (pybmds.Models.Logistic, pybmds.Models.Probit, pybmds.Models.Gamma):
+            session.add_model(model, dict(priors=PriorClass.bayesian))
+        session.add_model_averaging(weights=[0.2, 0.3, 0.5])
+        session.execute()
+        scores = np.array([model.results.fit.bic_equiv for model in session.models])
+        weights = session.ma_weights * np.exp(scores.min() - scores)
+        np.testing.assert_allclose(
+            session.model_average.results.posteriors, weights / weights.sum()
+        )
+
     def test_model_settings_accept_defaults_instances_and_dicts(self):
         defaults = BmdModelAveragingDichotomous.get_model_settings(None, None)
         assert isinstance(defaults, DichotomousModelSettings)
@@ -147,6 +159,56 @@ class TestDichotomousMa:
         # check bmd values exist and are valid
         res = session.model_average.results
         assert np.allclose([57.1, 65.9, 75.0], [res.bmdl, res.bmd, res.bmdu], atol=5)
+
+    @pytest.mark.parametrize(
+        "dataset_fixture, expected",
+        [
+            (
+                "ddataset",
+                {
+                    "Hill": (0.10294, 16.152),
+                    "Gamma": (0.13905, 15.969),
+                    "Logistic": (0.07533, 17.913),
+                    "LogLogistic": (0.15944, 15.514),
+                    "LogProbit": (0.17822, 19.944),
+                    "Multistage 2": (0.006673, 14.173),
+                    "Probit": (0.16723, 17.035),
+                    "Quantal Linear": (0.05947, 12.192),
+                    "Weibull": (0.11164, 16.285),
+                },
+            ),
+            (
+                "ddataset2",
+                {
+                    "Hill": (0.006650, 69.544),
+                    "Gamma": (0.003268, 61.146),
+                    "Logistic": (0.08063, 67.209),
+                    "LogLogistic": (0.03068, 68.983),
+                    "LogProbit": (0.08759, 70.970),
+                    "Multistage 2": (0.0001090, 45.055),
+                    "Probit": (0.65615, 65.577),
+                    "Quantal Linear": (8.752e-15, 17.946),
+                    "Weibull": (0.13492, 64.191),
+                },
+            ),
+        ],
+    )
+    def test_dichotomous_ma_component_results(self, dataset_fixture, expected, request):
+        session = pybmds.Session(dataset=request.getfixturevalue(dataset_fixture))
+        session.add_default_bayesian_models(prior_class=PriorClass.bayesian)
+        session.execute()
+
+        ma = session.model_average
+        assert sorted(model.name() for model in ma.models) == sorted(expected)
+        assert ma.results.posteriors.sum() == pytest.approx(1.0)
+
+        for model, posterior, component in zip(
+            ma.models, ma.results.posteriors, ma.structs.result.models, strict=True
+        ):
+            name = model.name()
+            expected_posterior, expected_bmd = expected[name]
+            assert posterior == pytest.approx(expected_posterior, rel=0.005, abs=0), name
+            assert component.bmd == pytest.approx(expected_bmd, abs=0.005), name
 
     def test_prior_weights(self, ddataset2):
         # default; equal weights
@@ -282,6 +344,9 @@ class TestDichotomousMa:
             assert len(model.results.parameters.names) == len(model.results.parameters.se)
 
         for idx, model in enumerate(ma.models):
+            nll = ma.structs.result.models[idx].combinedLoudRes.ll
+            assert nll > 0
+            assert model.results.fit.loglikelihood == pytest.approx(-nll)
             assert ma.results.model_bmd_dist[idx].shape[0] == len(ma.results.bmd_dist)
             assert ma.results.model_parm_dist[idx].shape[0] == len(ma.results.bmd_dist)
             assert ma.results.model_parm_dist[idx].shape[1] == len(model.results.parameters.names)
@@ -428,33 +493,6 @@ class TestDichotomousMa:
         )
         np.testing.assert_array_equal(bmd, np.array([0.1, 0.2]))
         np.testing.assert_array_equal(parms, np.array([[1.0], [2.0], [3.0]]))
-
-        np.testing.assert_array_equal(
-            DichotomousModelAverageResult._loud_weights([np.nan, -9999.0]),
-            np.array([-9999.0, -9999.0]),
-        )
-        np.testing.assert_array_equal(
-            DichotomousModelAverageResult._loud_weights([1000.0, np.inf]),
-            np.array([1.0, 0.0]),
-        )
-
-        existing = np.array([0.25, 0.75])
-        np.testing.assert_array_equal(
-            DichotomousModelAverageResult._loud_posteriors(existing, 1, [1.0, 2.0], [3.0, 4.0]),
-            existing,
-        )
-        assert (
-            DichotomousModelAverageResult._loud_posteriors(
-                np.array([np.nan, np.nan]), 2, [1.0, 2.0], [3.0, 4.0]
-            )[1]
-            > 0
-        )
-        assert np.all(
-            DichotomousModelAverageResult._loud_posteriors(
-                np.array([np.nan, np.nan]), 3, [np.nan, -9999.0], [np.nan, -9999.0]
-            )
-            == -9999.0
-        )
 
     def test_loud_draw_helpers_cover_chain_and_fallback_shapes(self):
         chains = [

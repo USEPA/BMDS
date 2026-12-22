@@ -91,7 +91,7 @@ class dich_weibullModelNC : public binomialBMD {
         grad[0] = 0.0;
         grad[1] = 0.0;
       } else {
-        grad[0] = -BMR * exp(theta(0, 0)) / pow(BMR + exp(theta(0, 0)), 2.0);
+        grad[0] = BMR * exp(theta(0, 0));
         grad[1] = 0.0;
       }
     }

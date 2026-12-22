@@ -7,6 +7,7 @@ import pytest
 
 import pybmds
 from pybmds.constants import BMDS_BLANK_VALUE, DistType, Models, PriorClass
+from pybmds.reporting.styling import Report, write_bayesian_table
 
 
 def assert_strict_json(payload):
@@ -114,6 +115,72 @@ class TestSession:
             df.to_excel(data_path / "reports/session-dichotomous.xlsx", index=False)
             docx.save(data_path / "reports/session-dichotomous.docx")
 
+    @pytest.mark.parametrize(
+        ("dataset_fixture", "expected_bmds", "expected_weights"),
+        [
+            pytest.param(
+                "cidataset",
+                (150.774890184, 346.178948879, 807.389975199),
+                {
+                    "Exponential 3 (CV)": 0.065010645435,
+                    "Exponential 3 (NCV)": 0.045804722099,
+                    "Exponential 3 (Lognormal)": 0.205216279467,
+                    "Exponential 5 (CV)": 0.088096084631,
+                    "Exponential 5 (NCV)": 0.099371090392,
+                    "Exponential 5 (Lognormal)": 0.242636873629,
+                    "Hill (CV)": 0.064194452415,
+                    "Hill (NCV)": 0.058762278221,
+                    "Power (CV)": 0.072102248845,
+                    "Power (NCV)": 0.058805324865,
+                },
+                id="continuous-individual",
+            ),
+            pytest.param(
+                "ddataset2",
+                # Hill intercept prior has mean -3 and standard deviation 3.3.
+                (56.564216855, 65.447684412, 74.164050703),
+                {
+                    "Hill": 0.016654683808,
+                    "Gamma": 0.086259289512,
+                    "Logistic": 0.075101838494,
+                    "LogLogistic": 0.032664552573,
+                    "LogProbit": 0.010813207192,
+                    "Multistage 2": 0.000874698600,
+                    "Probit": 0.310234945427,
+                    "Quantal Linear": 0.0,
+                    "Weibull": 0.467396784394,
+                },
+                id="dichotomous",
+            ),
+        ],
+    )
+    def test_default_loud_model_average_regression(
+        self, request, dataset_fixture, expected_bmds, expected_weights
+    ):
+        session = pybmds.Session(dataset=request.getfixturevalue(dataset_fixture))
+        session.add_default_bayesian_models(
+            prior_class=PriorClass.bayesian_loud,
+            settings={"seed": 421, "n_chains": 1, "samples": 5000, "burnin": 200},
+        )
+        session.execute()
+
+        average = session.model_average
+        results = average.results
+        assert [model.name() for model in average.models] == list(expected_weights)
+        assert all(model.bmdsRes.validResult for model in average.structs.result.models)
+        n_models = len(average.models)
+        tol = 0.005
+        np.testing.assert_allclose(
+            results.priors, np.full(n_models, 1 / n_models), rtol=tol, atol=tol
+        )
+
+        np.testing.assert_allclose(
+            [results.bmdl, results.bmd, results.bmdu], expected_bmds, rtol=tol, atol=tol
+        )
+        np.testing.assert_allclose(
+            results.posteriors, list(expected_weights.values()), rtol=tol, atol=tol
+        )
+
     def test_dichotomous_ma(self, ddataset2, data_path, rewrite_data_files):
         # make sure serialize looks correct
         session1 = pybmds.Session(dataset=ddataset2)
@@ -160,6 +227,85 @@ class TestSession:
     #     session.execute_and_recommend()
     #     assert session.model_average is not None
 
+    @pytest.mark.parametrize(
+        "weights, message",
+        [
+            ([1.1, 0], "between 0 and 1"),
+            ([-0.1, 1], "between 0 and 1"),
+            ([np.nan, 1], "finite"),
+            ([np.inf, 0], "finite"),
+            ([0.3, 0.4], "sum to 1"),
+            ([0.6, 0.6], "sum to 1"),
+        ],
+    )
+    def test_ma_rejects_invalid_probabilities(self, ddataset2, weights, message):
+        session = pybmds.Session(ddataset2)
+        for model in (Models.Logistic, Models.Probit):
+            session.add_model(model, {"priors": PriorClass.bayesian})
+        with pytest.raises(ValueError, match=message):
+            session.add_model_averaging(weights=weights)
+
+    def test_ma_rejects_zero_weights_after_filtering(self, cdataset2):
+        session = pybmds.Session(cdataset2)
+        session.add_model(Models.Linear)
+        session.add_model(Models.Power, {"priors": PriorClass.bayesian_loud})
+        # Linear is excluded from the continuous model average.
+        session.add_model_averaging(weights=[1, 0])
+        with pytest.raises(ValueError, match="at least one positive weight"):
+            session.model_average.execute()
+
+    @pytest.mark.parametrize(
+        "continuous, priors",
+        [
+            (True, PriorClass.bayesian_loud),
+            (False, PriorClass.bayesian_loud),
+            (False, PriorClass.bayesian),
+        ],
+    )
+    def test_ma_rejects_all_zero_weights(self, continuous, priors, cdataset2, ddataset2):
+        session = pybmds.Session(cdataset2 if continuous else ddataset2)
+        models = (Models.Power, Models.Hill) if continuous else (Models.Logistic, Models.Probit)
+        settings = dict(priors=priors)
+        if priors == PriorClass.bayesian_loud:
+            settings.update(samples=1000, burnin=100, seed=421)
+        for model in models:
+            session.add_model(model, settings)
+
+        with pytest.raises(ValueError, match="at least one positive weight"):
+            session.add_model_averaging(weights=[0, 0])
+
+        session.add_model_averaging(weights=[1, 0])
+        session.execute()
+        average = session.model_average
+        np.testing.assert_array_equal(average.results.priors, average.results.posteriors)
+
+        # Direct native callers can bypass session validation.
+        for weights, message in (
+            ([0, 0], "at least one positive weight"),
+            ([1.1, 0], "between 0 and 1"),
+            ([0.3, 0.4], "sum to 1"),
+            ([0.6, 0.6], "sum to 1"),
+        ):
+            average.structs.average.modelPriors = weights
+            with pytest.raises(ValueError, match=message):
+                average.structs.execute()
+
+    @pytest.mark.parametrize("mixed_type", [False, True])
+    def test_ma_rejects_mixed_bmrs(self, cdataset3, ddataset2, mixed_type):
+        for dataset, first, second, risk in (
+            (cdataset3, Models.Power, Models.Hill, pybmds.ContinuousRiskType.RelativeDeviation),
+            (ddataset2, Models.Logistic, Models.Probit, pybmds.DichotomousRiskType.AddedRisk),
+        ):
+            session = pybmds.Session(dataset=dataset)
+            settings = {"priors": PriorClass.bayesian_loud, "bmr": 0.1}
+            session.add_model(first, settings)
+            override = {"bmr_type": risk} if mixed_type else {"bmr": 0.3}
+            session.add_model(second, {**settings, **override})
+
+            with pytest.raises(ValueError, match="same BMR type and value"):
+                session.add_model_averaging()
+            assert session.model_average is None
+
     def test_dichotomous_ma_rejects_mixed_priors(self, ddataset2):
         session = pybmds.Session(dataset=ddataset2)
         session.add_model(Models.Logistic, {"priors": PriorClass.bayesian})
@@ -167,6 +313,122 @@ class TestSession:
 
         with pytest.raises(ValueError, match="same prior_class|requires all models"):
             session.add_model_averaging()
+
+    @pytest.mark.parametrize("continuous", [True, False], ids=["continuous", "dichotomous"])
+    @pytest.mark.parametrize("option", ["waic", "bridge", "average"])
+    def test_loud_model_prior_weighting(self, continuous, option):
+        if continuous:
+            dataset = pybmds.ContinuousDataset(
+                doses=[0, 50, 100, 200, 400],
+                ns=[200] * 5,
+                means=[5.26, 5.56, 6.13, 8.24, 11.23],
+                stdevs=[2.23, 2.37, 2.45, 2.64, 2.99],
+            )
+            models = [Models.Power, Models.ExponentialM3]
+        else:
+            dataset = pybmds.DichotomousDataset(
+                doses=[0, 0.25, 0.5, 0.75, 1],
+                ns=[20] * 5,
+                incidences=[0, 3, 10, 15, 19],
+            )
+            models = [Models.Probit, Models.Logistic]
+
+        session = pybmds.Session(dataset)
+        settings = dict(priors=PriorClass.bayesian_loud, samples=1000, burnin=100, seed=421)
+        if continuous:
+            settings.update(disttype=DistType.normal, bmr=1)
+        for model in models:
+            session.add_model(model, settings)
+
+        def execute(priors):
+            session.add_model_averaging(weights=priors, weight_option=option)
+            session.execute()
+            return session.model_average
+
+        def expected_component(scores, priors):
+            scores = np.asarray(scores)
+            assert np.isfinite(scores).all()
+            assert (scores != BMDS_BLANK_VALUE).all()
+            weights = np.exp(scores - scores.max()) * priors
+            return weights / weights.sum()
+
+        for priors in (None, np.array([0.8, 0.2])):
+            average = execute(priors)
+            expected_priors = np.full(2, 0.5) if priors is None else priors
+            np.testing.assert_allclose(session.ma_weights, expected_priors)
+            model_order = [session.models.index(model) for model in average.models]
+            np.testing.assert_allclose(average.results.priors, expected_priors[model_order])
+            report = Report.build_default()
+            write_bayesian_table(report, session)
+            prior_cells = report.document.tables[0].columns[1].cells[1:3]
+            assert [cell.text for cell in prior_cells] == [str(prior) for prior in expected_priors]
+            score_components = []
+            if option in ("waic", "average"):
+                score_components.append(average.results.model_waics)
+            if option in ("bridge", "average"):
+                factors = [
+                    model.combinedLoudRes.int_factor for model in average.structs.result.models
+                ]
+                score_components.append(factors)
+                if not continuous:
+                    assert average.results.model_int_factors == factors
+            else:
+                assert all(
+                    model.combinedLoudRes.int_factor == BMDS_BLANK_VALUE
+                    for model in average.structs.result.models
+                )
+                if not continuous:
+                    assert average.results.model_int_factors == []
+            expected = np.mean(
+                [expected_component(scores, average.results.priors) for scores in score_components],
+                axis=0,
+            )
+            np.testing.assert_allclose(average.results.posteriors, expected)
+            np.testing.assert_array_equal(
+                average.results.posteriors, average.structs.result.post_probs
+            )
+            if priors is None and option == "bridge":
+                weights = average.results.posteriors.copy()
+                draws = average.structs.result.bmd_dist
+                assert len(draws) > 0
+                repeated = execute(priors)
+                np.testing.assert_array_equal(repeated.results.posteriors, weights)
+                np.testing.assert_array_equal(repeated.structs.result.bmd_dist, draws)
+                np.testing.assert_array_equal(
+                    [model.combinedLoudRes.int_factor for model in repeated.structs.result.models],
+                    factors,
+                )
+            if priors is not None:
+                equal_prior_weights = np.mean(
+                    [expected_component(scores, np.full(2, 0.5)) for scores in score_components],
+                    axis=0,
+                )
+                assert not np.allclose(average.results.posteriors, equal_prior_weights)
+
+        for selected_session_index in range(2):
+            average = execute(np.eye(2)[selected_session_index])
+            selected = average.models.index(session.models[selected_session_index])
+            expected = np.zeros(2)
+            expected[selected] = 1
+            np.testing.assert_array_equal(average.results.priors, expected)
+            np.testing.assert_array_equal(average.results.posteriors, expected)
+            np.testing.assert_array_equal(average.structs.result.post_probs, expected)
+            component = average.structs.result.models[selected]
+            np.testing.assert_array_equal(
+                average.structs.result.bmd_dist, component.combinedLoudRes.BMD
+            )
+            assert (average.results.bmdl, average.results.bmd, average.results.bmdu) == (
+                component.bmdsRes.BMDL,
+                component.bmdsRes.BMD,
+                component.bmdsRes.BMDU,
+            )
+
+        restored = pybmds.Session.from_serialized(session.to_dict(include_loud_draws=False))
+        assert restored.weight_option == session.weight_option
+        np.testing.assert_array_equal(restored.ma_weights, session.ma_weights)
+        np.testing.assert_array_equal(
+            restored.model_average.results.posteriors, session.model_average.results.posteriors
+        )
 
     def test_dichotomous_loud_settings_table_includes_modeling_type_and_weight_option(
         self, ddataset2, monkeypatch
@@ -447,8 +709,8 @@ class TestSession:
             "disttype": DistType.normal,
             "priors": PriorClass.bayesian_loud,
             "n_chains": 1,
-            "samples": 25,
-            "burnin": 5,
+            "samples": 2500,
+            "burnin": 100,
             "seed": 0,
         }
         session.add_model(Models.Power, settings)
@@ -1000,7 +1262,7 @@ class TestSessionPlot:
             weight_option=1,
             settings=dict(
                 n_chains=4,
-                samples=1000,
+                samples=2500,
                 burnin=200,
                 seed=0,
                 bmr_type=pybmds.ContinuousRiskType.RelativeDeviation,
@@ -1009,11 +1271,18 @@ class TestSessionPlot:
         )
         session.execute()
 
-        fig = session.plot(colorize=False)
-        ax = fig.gca()
+        # A finite negative response is valid. Only missing or nonfinite values invalidate a curve.
+        valid, blank, missing_params = session.models[:3]
+        valid.results.plotting.dr_y[-1] = -1.0
+        blank.results.plotting.dr_y[-1] = BMDS_BLANK_VALUE
+        missing_params.results.parameters.values[0] = BMDS_BLANK_VALUE
 
-        assert not any(np.all(line.get_ydata() == BMDS_BLANK_VALUE) for line in ax.lines)
-        assert not any(np.nanmin(line.get_ydata()) < 0 for line in ax.lines)
+        fig = session.plot(colorize=False)
+        curves = [line.get_ydata(orig=False) for line in fig.gca().lines]
+
+        assert any(np.array_equal(y, valid.results.plotting.dr_y) for y in curves)
+        assert not any(np.array_equal(y, missing_params.results.plotting.dr_y) for y in curves)
+        assert all(np.isfinite(y).all() and BMDS_BLANK_VALUE not in y for y in curves)
 
     @pytest.mark.mpl_image_compare
     def test_continuous_colorize(self, cdataset):

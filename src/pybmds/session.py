@@ -389,24 +389,43 @@ class Session:
         instance.session = self
         self.models.append(instance)
 
+    @staticmethod
+    def _validate_ma_weights(weights: npt.NDArray) -> None:
+        if not np.isfinite(weights).all() or (weights < 0).any() or (weights > 1).any():
+            raise ValueError("Model weights must be finite and between 0 and 1 inclusive.")
+        total = weights.sum()
+        if total == 0:
+            raise ValueError("Model averaging requires at least one positive weight.")
+        if abs(total - 1.0) > 1e-8:
+            raise ValueError("Model weights must sum to 1.")
+
     def set_ma_weights(self, weights: npt.ArrayLike | None = None):
+        """Set model prior probabilities in session model order.
+
+        Supplied weights must be in [0, 1] and sum to 1 before model filtering.
+        The default is an equal prior of 1 / number of models. All LOUD weighting
+        options use these priors. A zero prior excludes a model from the mixture.
+        """
         if weights is None:
-            weights = np.full(len(self.models), 1 / len(self.models), dtype=np.float64)
-        if len(self.models) != len(weights):
+            if not self.models:
+                raise ValueError("Model averaging requires at least one model.")
+            weights = np.full(len(self.models), 1.0 / len(self.models))
+        weights = np.asarray(weights, dtype=float)
+        if weights.shape != (len(self.models),):
             raise ValueError(f"# model weights ({weights}) != num models {len(self.models)}")
-        weights = np.array(weights)
-        self.ma_weights = weights / weights.sum()
+        self._validate_ma_weights(weights)
+        self.ma_weights = weights.copy()
 
     def add_model_averaging(
         self,
-        weights: list[float] | None = None,
+        weights: npt.ArrayLike | None = None,
         weight_option: str | int | None = None,
     ):
         """
         Must be added after other models are added since a shallow copy is taken, and the
         execution of model averaging assumes all other models were executed.
         """
-        if weights or self.ma_weights is None:
+        if weights is not None or self.ma_weights is None:
             self.set_ma_weights(weights)
 
         weight_option_int: int = 1
@@ -500,6 +519,9 @@ class Session:
         else:
             raise ValueError(f"Model averaging not supported for dtype: {self.dataset.dtype}")
 
+        if len({(m.settings.bmr_type, m.settings.bmr) for m in ma_models}) > 1:
+            raise ValueError("Model averaging requires the same BMR type and value for all models.")
+
         self.model_average = instance
 
     def execute(self):
@@ -579,17 +601,26 @@ class Session:
     def dll_version(self) -> str:
         return bmdscore.version()
 
-    def get_model_average_summary_for_model(self, model):
+    def _model_average_index(self, model) -> int | None:
         if self.model_average is None or not self.model_average.has_results:
             return None
+        return next(
+            (i for i, ma_model in enumerate(self.model_average.models) if ma_model is model),
+            None,
+        )
 
-        try:
-            idx = next(
-                i for i, ma_model in enumerate(self.model_average.models) if ma_model is model
-            )
-        except StopIteration:
+    def get_model_average_weights_for_model(self, model) -> tuple[float, float] | None:
+        """Return (prior, posterior) model-average weights for a model."""
+        idx = self._model_average_index(model)
+        if idx is None:
             return None
+        results = self.model_average.results
+        return float(results.priors[idx]), float(results.posteriors[idx])
 
+    def get_model_average_summary_for_model(self, model):
+        idx = self._model_average_index(model)
+        if idx is None:
+            return None
         return self.model_average.results.model_summary(idx, model.settings.alpha)
 
     # serializing
@@ -1005,9 +1036,16 @@ class SessionSchema(schema.SessionSchemaBase):
             description=self.description,
         )
         session.models = [model.deserialize(session.dataset) for model in self.models]
+        for model in session.models:
+            model.session = session
         session.selected = self.selected.deserialize(session)
         if self.bmds_model_average is not None:
             session.model_average = self.bmds_model_average.deserialize(session)
+            session.weight_option = self.bmds_model_average.weight_option
+            session.ma_weights = np.zeros(len(session.models), dtype=float)
+            session.ma_weights[self.bmds_model_average.bmds_model_indexes] = (
+                session.model_average.results.priors
+            )
         if self.recommender is not None:
             session.recommendation_settings = self.recommender.settings
             session.recommender = self.recommender.deserialize()

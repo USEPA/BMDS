@@ -1,9 +1,47 @@
 import numpy as np
+import pytest
 
 import pybmds
 
 
 class TestMultitumor:
+    @pytest.mark.parametrize("order", [(0, 1, 2, 3), (0, 2, 3, 1), (1, 3, 0, 2)])
+    def test_combined_profile_bounds(self, order):
+        datasets = [
+            pybmds.DichotomousDataset(
+                doses=[0, 100, 200, 400, 800], ns=[n] * 5, incidences=incidences
+            )
+            for n, incidences in [
+                (50, [0, 1, 2, 5, 12]),
+                (50, [0, 1, 3, 6, 18]),
+                (25, [0, 0, 1, 5, 12]),
+                (25, [0, 1, 4, 21, 24]),
+            ]
+        ]
+        degrees = [1, 1, 1, 2]
+        session = pybmds.Multitumor(
+            [datasets[i] for i in order], degrees=[degrees[i] for i in order]
+        )
+        session.execute()
+
+        # Independently profiled at a log-likelihood drop of 1.35277.
+        result = session.results
+        assert result.bmdl == pytest.approx(44.1835, abs=0.001)
+        assert result.bmd == pytest.approx(60.9652, abs=0.001)
+        assert result.bmdu == pytest.approx(70.4055, abs=0.001)
+
+    @pytest.mark.parametrize("degree", [0, 1])
+    def test_rejects_full_incidence_at_every_dose(self, mt_datasets, degree):
+        saturated = pybmds.DichotomousDataset(
+            doses=[0, 25, 75, 125],
+            ns=[18, 19, 20, 21],
+            incidences=[18, 19, 20, 21],
+        )
+        session = pybmds.Multitumor([mt_datasets[0], saturated], degrees=[0, degree])
+
+        with pytest.raises(ValueError, match="100% incidence in every dose group"):
+            session.execute()
+
     def test_execute(self, mt_datasets, rewrite_data_files, data_path):
         # Check base case where all datasets can be modeled
         degrees = [3, 0, 0]

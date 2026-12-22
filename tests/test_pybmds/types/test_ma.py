@@ -19,14 +19,6 @@ class TestDichotomousModelAverage:
 
 
 class TestDichotomousModelAverageResultHelpers:
-    def test_loud_weights_and_posterior_fallbacks(self):
-        result = DichotomousModelAverageResult
-        assert np.all(result._loud_weights([np.nan, BMDS_BLANK_VALUE]) == BMDS_BLANK_VALUE)
-        assert result._loud_weights([1.0, 2.0]).sum() == 1.0
-        assert result._loud_posteriors(np.array([-1.0, -1.0]), 1, [1.0, 2.0], []).sum() == 1.0
-        averaged = result._loud_posteriors(np.array([-1.0, -1.0]), 0, [1.0, 2.0], [2.0, 1.0])
-        assert averaged.tolist() == [0.5, 0.5]
-
     def test_draw_shape_helpers(self):
         result = DichotomousModelAverageResult
         draws = np.arange(6.0)

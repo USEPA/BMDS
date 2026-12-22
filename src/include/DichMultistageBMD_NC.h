@@ -72,6 +72,23 @@ class dich_multistageNC : public binomialBMD {
   }
   int nParms() { return degree + 1; };  // assumes n x 2 matrix degree + 1
 
+  // Differentiate in hazard space so finite differences never sample negative probabilities.
+  static double mle_objective(unsigned n, const double *b, double *grad, void *data) {
+    auto &model = *static_cast<dich_multistageNC *>(data);
+    const auto &X = model.X;
+    const auto &Y = model.Y;
+    Eigen::ArrayXd h = X * Eigen::Map<const Eigen::VectorXd>(b + 1, n - 1);
+    h += std::log1p(std::exp(b[0]));
+    // SLSQP can evaluate infeasible trial steps before enforcing the constraints.
+    const Eigen::ArrayXd p = (1 - (-h).exp()).matrix().cwiseMax(1e-14);
+    if (grad) {
+      const Eigen::VectorXd score = Y.col(1).array() - Y.col(0).array() / p;
+      grad[0] = score.sum() / (1 + std::exp(-b[0]));
+      Eigen::Map<Eigen::VectorXd>(grad + 1, n - 1) = X.transpose() * score;
+    }
+    return ((Y.col(1) - Y.col(0)).array() * h - Y.col(0).array() * p.log()).sum();
+  }
+
   virtual Eigen::MatrixXd mean(Eigen::MatrixXd theta) { return mean(theta, X); };
 
   Eigen::MatrixXd mean(Eigen::MatrixXd theta, Eigen::MatrixXd X) {

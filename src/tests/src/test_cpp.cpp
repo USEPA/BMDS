@@ -106,7 +106,7 @@ int main(void) {
 //
 // }
 //
-////1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 = hybrid_added
+////1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 //
 // void contRuns(){
 //
@@ -146,8 +146,7 @@ int main(void) {
 //    anal.disttype = normal;  //normal, normal_ncv, log_normal
 //    anal.alpha = 0.05;
 //    anal.BMR = 1.0;
-//    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7
-//    = hybrid_added
+//    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 //  for (int j = 0; j<numDatasets; j++){
 //
 ////    int i=0;
@@ -171,8 +170,7 @@ int main(void) {
 ////    anal.disttype = normal;  //normal, normal_ncv, log_normal
 ////    anal.alpha = 0.05;
 ////    anal.BMR = 1.0;
-////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra,
-/// 7 = hybrid_added
+////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 //
 //
 //    runCompleteContAnalysis_new(&anal, inData[i].numRows, modelType, restricted, detectAdvDir);
@@ -199,8 +197,7 @@ int main(void) {
 ////    anal.disttype = normal;  //normal, normal_ncv, log_normal
 ////    anal.alpha = 0.05;
 ////    anal.BMR = 1.0;
-////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra,
-/// 7 = hybrid_added
+////    anal.BMD_type = 2; //1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
 ////
 ////
 ////    runCompleteContAnalysis_new(&anal, inData[i].numRows, modelType, restricted, detectAdvDir);
@@ -1305,6 +1302,9 @@ void runPythonDichoAnalysis() {
   res.model = anal.model;
   res.dist_numE = 200;
   res.nparms = anal.parms;
+  res.parms.assign(res.nparms, BMDS_MISSING);
+  res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
 
   pythonBMDSDicho(&anal, &res);
 
@@ -2013,6 +2013,7 @@ void runPythonDichoMA() {
   ma_info.modelPriors = modelPriors;
   ma_info.nmodels = numModels;
   ma_info.pyDA = anal;
+  ma_info.nparms = numParms;
 
   std::vector<python_dichotomous_model_result> res(numModels);
   int dist_numE = 200;
@@ -2112,8 +2113,8 @@ void runPythonDichoLoud() {
   double alpha = 0.05;
   int weightOption = 3;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
 
-  int iter = 5;
-  int burnin = 2;
+  int iter = 1000;
+  int burnin = 100;
   int chains = 4;
 
   /////////////////////////////////////////////////
@@ -2171,7 +2172,7 @@ void runPythonDichoLoud() {
 
   for (int i = 0; i < nmodels; i++) {
     int prSize = ma_info.priors[i].size();
-    numParms.push_back(prSize / prCols);
+    numParms.push_back(prSize / prCols - 1);
   }
 
   ma_info.actual_parms = numParms;
@@ -2216,24 +2217,20 @@ void runPythonContLoud() {
 
   bool isIncreasing;
 
-  // TODO make sure all user settings are passed and used correctly
-  // enum distribution dist = normal;  // normal, normal_ncv, log_normal
-  bool detectAdvDir = true;  // if false then need to set isIncreasing
-  // bool countAllParmsOnBoundary = true;
-
-  // int degree = 2;  // for polynomial only
-
+  bool detectAdvDir = true;
+  bool countAllParmsOnBoundary = false;
+  double tailProb = 0.01;
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
   int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
                       // hybrid_added   from src/include/cmodeldefs.h
-  int iter = 5;
-  int burnin = 2;
+  int iter = 20000;
+  int burnin = 4000;
   int chains = 4;
-  long seed = 0;
+  long seed = 123456;
 
   int weightOption = 1;  // 1 - WAIC, 2 - int factor, 3 - average of 1 & 2
-  int priorCols = 5;
+  int prCols = 5;
 
   // define models to run
   //  hill = 6,
@@ -2320,6 +2317,10 @@ void runPythonContLoud() {
   // int datatype = loud_datatype::l_individual;
   // isIncreasing = true;
 
+  if (models.empty() || models.size() != dists.size()) {
+    fprintf(stderr, "Expected one distribution per LOUD model\n");
+    exit(EXIT_FAILURE);
+  }
   int nmodels = models.size();
   int numDataRows = sizeof(D) / sizeof(D[0]);
 
@@ -2340,8 +2341,8 @@ void runPythonContLoud() {
     }
   }
 
-  // declare analysis
-  struct python_continuous_analysis anal;
+  python_continuousMA_analysis ma_info{};
+  auto &anal = ma_info.pyCA;
 
   anal.Y.assign(Y, Y + numDataRows);
   anal.n = numDataRows;
@@ -2350,71 +2351,47 @@ void runPythonContLoud() {
     anal.sd.assign(SD, SD + numDataRows);
   }
   anal.doses.assign(D, D + numDataRows);
-  // anal.disttype = dist;
-  if (!detectAdvDir) {
-    anal.isIncreasing = isIncreasing;
-  }
-
-  anal.n = numDataRows;
-  anal.detectAdvDir = detectAdvDir;
-
-  //  if (suffStat) {
-  //    anal.n_group.assign(N, N + numDataRows);
-  //    anal.sd.assign(SD, SD + numDataRows);
-  //  }
-  //  anal.disttype = dist;
-  //  if (!detectAdvDir) {
-  //    anal.isIncreasing = isIncreasing;
-  //  }
-
-  //  anal.alpha = alpha;
-  anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra,
-                             // 6 = hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+  anal.alpha = alpha;
+  anal.BMD_type = BMD_type;
   anal.BMR = BMRF;
-  //  anal.samples = 0;  // num MCMC samples
-  //  anal.tail_prob = 0.01;
+  anal.tail_prob = tailProb;
   anal.suff_stat = suffStat;
-  anal.isIncreasing = isIncreasing;
-  //  anal.parms = numParms;
-  //  anal.prior_cols = prCols;
-  //  anal.transform_dose = 0;
-  //  anal.prior.assign(prior, prior + anal.prior_cols * anal.parms);
-  //  anal.restricted = restricted;
   anal.detectAdvDir = detectAdvDir;
+  if (!detectAdvDir) anal.isIncreasing = isIncreasing;
+  anal.countAllParmsOnBoundary = countAllParmsOnBoundary;
   anal.samples = iter;
   anal.burnin = burnin;
   anal.chains = chains;
 
-  struct python_continuousMA_analysis ma_info;
-  // ma_info.actual_parms = numParms;
-  // ma_info.models = models;
-  // ma_info.priors = pr;
-  // ma_info.modelPriors = modelPriors;
-  // ma_info.nmodels = numModels;
-  ma_info.pyCA = anal;
   ma_info.datatype = datatype;
-  // ma_info.iter = iter;
-  // ma_info.burnin = burnin;
   ma_info.weightOption = weightOption;
 
   ma_info.models = models;
   ma_info.loud_dist_type = dists;
   ma_info.nmodels = nmodels;
-  ma_info.prior_cols = std::vector<int>(nmodels, 5);
+  ma_info.prior_cols = std::vector<int>(nmodels, prCols);
   ma_info.seed = seed;
 
-  std::vector<python_continuous_model_result> res(nmodels);
-  //  for (int i = 0; i < models.size(); i++) {
-  //    res[i].model = models[i];
-  //    res[i].dist = dists[i];
-  //  }
-  std::vector<std::vector<double>> parms;
+  ma_info.priors = createDefaultPriors(&ma_info);
+
+  std::vector<int> numParms;
   for (int i = 0; i < nmodels; i++) {
-    std::vector<double> newParms;
-    res[i].parms = newParms;
+    int prSize = ma_info.priors[i].size();
+    numParms.push_back(prSize / prCols);
   }
 
-  struct BMDSMA_results bmdsRes;
+  ma_info.actual_parms = numParms;
+
+  std::vector<python_continuous_model_result> res(nmodels);
+  for (int i = 0; i < nmodels; i++) {
+    res[i].model = models[i];
+    res[i].dist = dists[i];
+    res[i].nparms = numParms[i];
+    res[i].parms.assign(res[i].nparms, BMDS_MISSING);
+    res[i].cov.assign(res[i].nparms * res[i].nparms, BMDS_MISSING);
+  }
+
+  BMDSMA_results bmdsRes{};
   bmdsRes.BMD.assign(nmodels, BMDS_MISSING);
   bmdsRes.BMDL.assign(nmodels, BMDS_MISSING);
   bmdsRes.BMDU.assign(nmodels, BMDS_MISSING);
@@ -2424,14 +2401,21 @@ void runPythonContLoud() {
   bmdsRes.BMDL_MA = BMDS_MISSING;
   bmdsRes.BMDU_MA = BMDS_MISSING;
 
-  struct python_continuousMA_result ma_res;
+  python_continuousMA_result ma_res{};
   ma_res.nmodels = nmodels;
   ma_res.models = res;
   ma_res.bmdsRes = bmdsRes;
 
-  ma_info.priors = createDefaultPriors(&ma_info);
   pythonBMDSLoud(&ma_info, &ma_res);
 
+  for (int i = 0; i < nmodels; ++i) {
+    const auto &fit = ma_res.models[i];
+    if (fit.model != models[i] || fit.dist != dists[i] || fit.loudRes.size() != chains ||
+        fit.combinedLoudRes.BMD.size() != static_cast<Eigen::Index>(iter) * chains) {
+      fprintf(stderr, "Unexpected LOUD model or sampling results at index %d\n", i);
+      exit(EXIT_FAILURE);
+    }
+  }
   printBmdsStruct(&ma_res);
 }
 
@@ -2463,8 +2447,7 @@ void runOldContAnalysis() {
 
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
-  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
-                      // hybrid_added   from src/include/cmodeldefs.h
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
   ////////////////////////////////////////////////
   // cont data - suff stat: dose, Y, N, SD
   // cont data - individual: dose, response
@@ -3292,7 +3275,7 @@ void runOldContAnalysis() {
   }
   anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 =
-                             // hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                             // hybrid_extra. See src/include/cmodeldefs.h.
   anal.BMR = BMRF;
   anal.samples = 0;  // num MCMC samples
   anal.tail_prob = 0.01;
@@ -3551,8 +3534,7 @@ void runPythonContAnalysis() {
 
   double alpha = 0.05;
   double BMRF = 1.0;  // 1.0;
-  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra, 7 =
-                      // hybrid_added   from src/include/cmodeldefs.h
+  int BMD_type = 2;   // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 = hybrid_extra
   ////////////////////////////////////////////////
   // cont data - suff stat: dose, Y, N, SD
   // cont data - individual: dose, response
@@ -4277,7 +4259,7 @@ void runPythonContAnalysis() {
 
   anal.alpha = alpha;
   anal.BMD_type = BMD_type;  // 1=absdev, 2 = stddev, 3 = reldev, 4 = pt, 5 = extra, 6 =
-                             // hybrid_extra, 7 = hybrid_added   from src/include/cmodeldefs.h
+                             // hybrid_extra. See src/include/cmodeldefs.h.
   anal.BMR = BMRF;
   anal.samples = 0;  // num MCMC samples
   anal.tail_prob = 0.01;
@@ -4298,6 +4280,9 @@ void runPythonContAnalysis() {
   res.model = anal.model;
   res.nparms = anal.parms;
   res.dist_numE = 100;
+  res.parms.assign(res.nparms, BMDS_MISSING);
+  res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+  res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
 
   struct BMDS_results BMDSres;
   // set all parms as unbounded initially
@@ -4494,42 +4479,44 @@ void runPythonMultitumorAnalysis() {
   //  n_group.push_back(n_group1);
 
   // MT test dataset #1 2 well fitting datasets
-  std::vector<double> doses1 = {0, 50, 100, 200, 400};
-  std::vector<double> Y1 = {0, 1, 4, 8, 16};
-  std::vector<double> n_group1 = {50, 50, 50, 50, 50};
-  std::vector<double> doses2 = {0, 50, 100, 200, 400};
-  std::vector<double> Y2 = {0, 4, 12, 36, 48};
-  std::vector<double> n_group2 = {50, 50, 50, 50, 50};
-  std::vector<int> n = {5, 5};
-  std::vector<int> degree = {0, 0};
-  doses.push_back(doses1);
-  doses.push_back(doses2);
-  Y.push_back(Y1);
-  Y.push_back(Y2);
-  n_group.push_back(n_group1);
-  n_group.push_back(n_group2);
+  // std::vector<double> doses1 = {0, 50, 100, 200, 400};
+  // std::vector<double> Y1 = {0, 1, 4, 8, 16};
+  // std::vector<double> n_group1 = {50, 50, 50, 50, 50};
+  // std::vector<double> doses2 = {0, 50, 100, 200, 400};
+  // std::vector<double> Y2 = {0, 4, 12, 36, 48};
+  // std::vector<double> n_group2 = {50, 50, 50, 50, 50};
+  // std::vector<int> n = {5, 5};
+  // std::vector<int> degree = {0, 0};
+  // doses.push_back(doses1);
+  // doses.push_back(doses2);
+  // Y.push_back(Y1);
+  // Y.push_back(Y2);
+  // n_group.push_back(n_group1);
+  // n_group.push_back(n_group2);
 
   //  // MT test dataset #2  3 well-fitting datasets
-  //  std::vector<double> doses1 = {0, 50, 100, 150, 200};
-  //  std::vector<double> Y1 = {0, 0, 4, 8, 16};
-  //  std::vector<double> n_group1 = {50, 50, 50, 50, 50};
-  //  std::vector<double> doses2 = {0, 50, 100, 150, 200};
-  //  std::vector<double> Y2 = {0, 4, 12, 36, 48};
-  //  std::vector<double> n_group2 = {50, 50, 50, 50, 50};
-  //  std::vector<double> doses3 = {0, 50, 100, 150, 200};
-  //  std::vector<double> Y3 = {0, 2, 3, 5, 8};
-  //  std::vector<double> n_group3 = {50, 50, 50, 50, 50};
-  //  std::vector<int> n = {5,5,5};
-  //  std::vector<int> degree = {0, 0, 0};
-  //  doses.push_back(doses1);
-  //  doses.push_back(doses2);
-  //  doses.push_back(doses3);
-  //  Y.push_back(Y1);
-  //  Y.push_back(Y2);
-  //  Y.push_back(Y3);
-  //  n_group.push_back(n_group1);
-  //  n_group.push_back(n_group2);
-  //  n_group.push_back(n_group3);
+  //  this actually rejects dataset 2, because boundary parameters are present and linear+quadratic
+  //  do not meet adequate fit
+  // std::vector<double> doses1 = {0, 50, 100, 150, 200};
+  // std::vector<double> Y1 = {0, 0, 4, 8, 16};
+  // std::vector<double> n_group1 = {50, 50, 50, 50, 50};
+  // std::vector<double> doses2 = {0, 50, 100, 150, 200};
+  // std::vector<double> Y2 = {0, 4, 12, 36, 48};
+  // std::vector<double> n_group2 = {50, 50, 50, 50, 50};
+  // std::vector<double> doses3 = {0, 50, 100, 150, 200};
+  // std::vector<double> Y3 = {0, 2, 3, 5, 8};
+  // std::vector<double> n_group3 = {50, 50, 50, 50, 50};
+  // std::vector<int> n = {5,5,5};
+  // std::vector<int> degree = {0, 0, 0};
+  // doses.push_back(doses1);
+  // doses.push_back(doses2);
+  // doses.push_back(doses3);
+  // Y.push_back(Y1);
+  // Y.push_back(Y2);
+  // Y.push_back(Y3);
+  // n_group.push_back(n_group1);
+  // n_group.push_back(n_group2);
+  // n_group.push_back(n_group3);
 
   //  // MT test dataset #3 2 well-fitting and 1 poorly fitting datasets
   //  std::vector<double> doses1 = {0, 50, 100, 150, 200};
@@ -4631,33 +4618,33 @@ void runPythonMultitumorAnalysis() {
   //  n_group.push_back(n_group3);
   //  n_group.push_back(n_group4);
 
-  //  //MT test dataset #7 4 well fitting datasets with different Ns
-  //  std::vector<double> doses1 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y1 = {0,1,2,5,12};
-  //  std::vector<double> n_group1 = {50,50,50,50,50};
-  //  std::vector<double> doses2 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y2 = {0,1,3,6,18};
-  //  std::vector<double> n_group2 = {50,50,50,50,50};
-  //  std::vector<double> doses3 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y3 = {0,0,1,5,12};
-  //  std::vector<double> n_group3 = {25,25,25,25,25};
-  //  std::vector<double> doses4 = {0, 100, 200, 400, 800};
-  //  std::vector<double> Y4 = {0,1,4,21,24};
-  //  std::vector<double> n_group4 = {25,25,25,25,25};
-  //  std::vector<int> n = {5,5,5,5};
-  //  std::vector<int> degree = {0, 0, 0, 0};
-  //  doses.push_back(doses1);
-  //  doses.push_back(doses2);
-  //  doses.push_back(doses3);
-  //  doses.push_back(doses4);
-  //  Y.push_back(Y1);
-  //  Y.push_back(Y2);
-  //  Y.push_back(Y3);
-  //  Y.push_back(Y4);
-  //  n_group.push_back(n_group1);
-  //  n_group.push_back(n_group2);
-  //  n_group.push_back(n_group3);
-  //  n_group.push_back(n_group4);
+  // MT test dataset #7 4 well fitting datasets with different Ns
+  std::vector<double> doses1 = {0, 100, 200, 400, 800};
+  std::vector<double> Y1 = {0, 1, 2, 5, 12};
+  std::vector<double> n_group1 = {50, 50, 50, 50, 50};
+  std::vector<double> doses2 = {0, 100, 200, 400, 800};
+  std::vector<double> Y2 = {0, 1, 3, 6, 18};
+  std::vector<double> n_group2 = {50, 50, 50, 50, 50};
+  std::vector<double> doses3 = {0, 100, 200, 400, 800};
+  std::vector<double> Y3 = {0, 0, 1, 5, 12};
+  std::vector<double> n_group3 = {25, 25, 25, 25, 25};
+  std::vector<double> doses4 = {0, 100, 200, 400, 800};
+  std::vector<double> Y4 = {0, 1, 4, 21, 24};
+  std::vector<double> n_group4 = {25, 25, 25, 25, 25};
+  std::vector<int> n = {5, 5, 5, 5};
+  std::vector<int> degree = {0, 0, 0, 0};
+  doses.push_back(doses1);
+  doses.push_back(doses2);
+  doses.push_back(doses3);
+  doses.push_back(doses4);
+  Y.push_back(Y1);
+  Y.push_back(Y2);
+  Y.push_back(Y3);
+  Y.push_back(Y4);
+  n_group.push_back(n_group1);
+  n_group.push_back(n_group2);
+  n_group.push_back(n_group3);
+  n_group.push_back(n_group4);
 
   //  //MT test dataset #8 3 well fitting datasets with different Ns and 1 with high background
   //  response std::vector<double> doses1 = {0, 100, 200, 400, 800}; std::vector<double> Y1 =
@@ -4826,6 +4813,9 @@ void runPythonMultitumorAnalysis() {
         modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
         modAnal.parms = modAnal.degree + 1;
         modRes.nparms = modAnal.parms;
+        modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+        modRes.cov.assign(modRes.nparms * modRes.nparms, BMDS_MISSING);
+        modRes.bmd_dist.assign(modRes.dist_numE * 2, BMDS_MISSING);
         modGroup.push_back(modAnal);
         modResGroup.push_back(modRes);
         count++;
@@ -4834,6 +4824,9 @@ void runPythonMultitumorAnalysis() {
       modAnal.degree = degree[dataset];
       modAnal.prior = getMultitumorPrior(modAnal.degree, modAnal.prior_cols);
       modRes.nparms = modAnal.parms;
+      modRes.parms.assign(modRes.nparms, BMDS_MISSING);
+      modRes.cov.assign(modRes.nparms * modRes.nparms, BMDS_MISSING);
+      modRes.bmd_dist.assign(modRes.dist_numE * 2, BMDS_MISSING);
       modGroup.push_back(modAnal);
       modResGroup.push_back(modRes);
       count = 1;
@@ -5202,6 +5195,17 @@ void runPythonNestedAnalysis() {
   pyAnal.model = nctr;
   pyAnal.countAllParmsOnBoundary = true;
   bool isRestricted = true;
+  pyAnal.estBackground = false;
+  pyAnal.BMR = 0.1;
+  pyAnal.alpha = 0.05;
+  pyAnal.numBootRuns = 3;
+  pyAnal.iterations = 1000;
+  pyAnal.seed = 12345;  // BMDS_MISSING;
+
+  pyAnal.LSC_type = 1;  // 1 = Overall Mean; 2 = control group mean; 0 = do not use LSC
+  pyAnal.ILC_type = 1;  // 1 = estimate intralitter; assume 0 otherwise
+
+  pyAnal.BMD_type = 0;  // 1 = extra; added otherwise
 
   // nested.dax
   //  std::vector<double> D = {0,  0,  0,  0,  0,   0,   0,   0,   0,   0,   25,  25,  25,
@@ -5217,28 +5221,28 @@ void runPythonNestedAnalysis() {
   //                             10, 15, 7,  14, 11, 14, 12, 13, 12, 14, 11, 8,  10};
 
   //  //  testing dataset id:1
-  //  std::vector<double> D = {0,    0,    0,    0,    0,    0,    0,    0,   0,   0,   0,   0,   0,
-  //                           0,    0,    0,    0,    0,    0,    0,    0,   30,  30,  30,  30, 30,
-  //                           30,   30,   30,   30,   30,   30,   30,   30,  30,  30,  30,  30, 30,
-  //                           30,   30,   300,  300,  300,  300,  300,  300, 300, 300, 300, 300,
-  //                           300, 300,  300,  300,  300,  300,  300,  300,  300, 300, 300, 300,
-  //                           300, 1200, 1200, 1200, 1200, 1200, 1200, 1200, 1200, 1200};
-  //  std::vector<double> LS = {1,  3,  3,  5,  5,  5,  6,  7, 7, 8, 8, 8, 8, 8,  9,  9, 10, 10, 10,
-  //                            10, 11, 3,  6,  6,  6,  7,  7, 8, 8, 8, 8, 9, 9,  9,  9, 9,  10, 10,
-  //                            11, 11, 12, 2,  4,  5,  5,  7, 7, 7, 8, 8, 8, 9,  9,  9, 9,  10, 10,
-  //                            10, 11, 11, 11, 11, 12, 16, 2, 3, 5, 7, 9, 9, 10, 10, 10};
-  //  std::vector<double> I = {1, 0,  2, 0, 3, 1, 0,  0, 0, 0, 0, 1, 1, 2, 0, 0, 1, 0, 0,
-  //                           0, 11, 2, 6, 4, 0, 4,  1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 2,
-  //                           0, 0,  0, 2, 4, 3, 5,  0, 1, 2, 8, 0, 0, 0, 1, 1, 1, 1, 1,
-  //                           0, 0,  1, 0, 1, 0, 12, 2, 1, 0, 1, 1, 9, 2, 4, 1};
-  //  std::vector<double> LSC = {1.0,  3.0,  3.0,  5.0,  5.0,  5.0,  6.0,  7.0,  7.0,  8.0,  8.0,
-  //                             8.0,  8.0,  8.0,  9.0,  9.0,  10.0, 10.0, 10.0, 10.0, 11.0, 3.0,
-  //                             6.0,  6.0,  6.0,  7.0,  7.0,  8.0,  8.0,  8.0,  8.0,  9.0,  9.0,
-  //                             9.0,  9.0,  9.0,  10.0, 10.0, 11.0, 11.0, 12.0, 2.0,  4.0,  5.0,
-  //                             5.0,  7.0,  7.0,  7.0,  8.0,  8.0,  8.0,  9.0,  9.0,  9.0,  9.0,
-  //                             10.0, 10.0, 10.0, 11.0, 11.0, 11.0, 11.0, 12.0, 16.0, 2.0,  3.0,
-  //                             5.0,  7.0,  9.0,  9.0,  10.0, 10.0, 10.0};
-  //
+  std::vector<double> D = {0,    0,    0,    0,    0,    0,    0,    0,   0,   0,   0,   0,   0,
+                           0,    0,    0,    0,    0,    0,    0,    0,   30,  30,  30,  30,  30,
+                           30,   30,   30,   30,   30,   30,   30,   30,  30,  30,  30,  30,  30,
+                           30,   30,   300,  300,  300,  300,  300,  300, 300, 300, 300, 300, 300,
+                           300,  300,  300,  300,  300,  300,  300,  300, 300, 300, 300, 300, 1200,
+                           1200, 1200, 1200, 1200, 1200, 1200, 1200, 1200};
+  std::vector<double> LS = {1,  3,  3,  5,  5,  5,  6,  7, 7, 8, 8, 8, 8, 8,  9,  9, 10, 10, 10,
+                            10, 11, 3,  6,  6,  6,  7,  7, 8, 8, 8, 8, 9, 9,  9,  9, 9,  10, 10,
+                            11, 11, 12, 2,  4,  5,  5,  7, 7, 7, 8, 8, 8, 9,  9,  9, 9,  10, 10,
+                            10, 11, 11, 11, 11, 12, 16, 2, 3, 5, 7, 9, 9, 10, 10, 10};
+  std::vector<double> I = {1, 0,  2, 0, 3, 1, 0,  0, 0, 0, 0, 1, 1, 2, 0, 0, 1, 0, 0,
+                           0, 11, 2, 6, 4, 0, 4,  1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 2,
+                           0, 0,  0, 2, 4, 3, 5,  0, 1, 2, 8, 0, 0, 0, 1, 1, 1, 1, 1,
+                           0, 0,  1, 0, 1, 0, 12, 2, 1, 0, 1, 1, 9, 2, 4, 1};
+  std::vector<double> LSC = {1.0,  3.0,  3.0,  5.0,  5.0,  5.0,  6.0,  7.0,  7.0,  8.0,  8.0,
+                             8.0,  8.0,  8.0,  9.0,  9.0,  10.0, 10.0, 10.0, 10.0, 11.0, 3.0,
+                             6.0,  6.0,  6.0,  7.0,  7.0,  8.0,  8.0,  8.0,  8.0,  9.0,  9.0,
+                             9.0,  9.0,  9.0,  10.0, 10.0, 11.0, 11.0, 12.0, 2.0,  4.0,  5.0,
+                             5.0,  7.0,  7.0,  7.0,  8.0,  8.0,  8.0,  9.0,  9.0,  9.0,  9.0,
+                             10.0, 10.0, 10.0, 11.0, 11.0, 11.0, 11.0, 12.0, 16.0, 2.0,  3.0,
+                             5.0,  7.0,  9.0,  9.0,  10.0, 10.0, 10.0};
+
   //  // testing dataset id:2
   //  std::vector<double> D = {0,  0,  0,  0,  0,   0,   0,   0,   0,   0,   25,  25,  25,
   //                           25, 25, 25, 25, 25,  25,  25,  50,  50,  50,  50,  50,  50,
@@ -5448,26 +5452,17 @@ void runPythonNestedAnalysis() {
   //                             11.0, 14.0, 12.0, 13.0, 12.0, 14.0, 11.0, 8.0,  10.0};
 
   // parameter counting test
-  std::vector<double> D = {1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
-  std::vector<double> LS = {5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0,
-                            5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0};
-  std::vector<double> I = {1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
-  std::vector<double> LSC = {1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+  // std::vector<double> D = {1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+  // std::vector<double> LS = {5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0,
+  //                          5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0};
+  // std::vector<double> I = {1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+  // std::vector<double> LSC = {1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
 
   pyAnal.doses = D;
   pyAnal.litterSize = LS;
   pyAnal.incidence = I;
   pyAnal.lsc = LSC;
 
-  pyAnal.LSC_type = 1;  // 1 = Overall Mean; 2 = control group mean; 0 = do not use LSC
-  pyAnal.ILC_type = 1;  // 1 = estimate intralitter; assume 0 otherwise
-  pyAnal.BMD_type = 1;  // 1 = extra; added otherwise
-  pyAnal.estBackground = true;
-  pyAnal.BMR = 0.1;
-  pyAnal.alpha = 0.05;
-  pyAnal.numBootRuns = 3;
-  pyAnal.iterations = 1000;
-  pyAnal.seed = BMDS_MISSING;
   pyAnal.prior_cols = 2;
 
   int numDoseGroups = 4;

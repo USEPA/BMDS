@@ -220,6 +220,11 @@ class bmd_cdf {
     return NAN;
   }
 
+  void set_prob_bounds(double true_min_p, double true_max_p) {
+    if (std::isfinite(true_min_p)) min_prob = (std::max)(min_prob, true_min_p);
+    if (std::isfinite(true_max_p)) max_prob = (std::min)(max_prob, true_max_p);
+  }
+
   double P(double dose) {
     if (spline_bmd_cdf != NULL && acc_bmd_cdf != NULL) {
       if (dose / multiple > min_BMD && dose / multiple < max_BMD)
@@ -333,21 +338,66 @@ bmd_analysis bmd_analysis_CNC(
   Eigen::MatrixXd result;
   std::vector<double> x;
   std::vector<double> y;
+  double true_min_prob = 0.0;
+  double true_max_prob = 1.0;
 
   if (!std::isinf(BMD) && !std::isnan(BMD)) {
-    int i = 0;
-    do {
+    const bool refine_profile = (prior.prior_spec.col(0).array() == iid_mle).all();
+    const double target = gsl_cdf_chisq_Pinv(1.0 - 2 * alpha, 1) / 2.0;
+    constexpr int max_attempts = 5;
+    int max_steps = 300;
+    // Keep the profile's dose range when a retry halves the step size.
+    auto halve_step = [&]() {
+      step_size *= 0.5;
+      if (refine_profile) max_steps *= 2;
+    };
+    for (int attempt = 0; attempt < max_attempts; ++attempt) {
+      Eigen::MatrixXd better;
       result = profile_cBMDNC<LL, PR>(
-          &model, BMDType, BMD, BMRF, tail_prob, step_size,
-          (gsl_cdf_chisq_Pinv(1.0 - 2 * alpha, 1) + 0.1) /
-              2.0,  // the plus 0.1 is to go slightly beyond
-          isIncreasing
+          &model, BMDType, BMD, BMRF, tail_prob, step_size, target, isIncreasing, refine_profile,
+          better, max_steps
       );
-      // if we have too few rows we decrease
-      // the step size
-      if (result.rows() <= 5) step_size *= 0.5;
-      i++;
-    } while (result.rows() <= 5 && !(i > 4));
+      if (better.size() == 0) {
+        if (result.rows() > 5) break;
+        halve_step();
+        continue;
+      }
+
+      // A constrained fit beat the MLE. Discard this profile before probability conversion.
+      result.resize(0, 3);
+      if (attempt + 1 == max_attempts) break;
+      auto retry = findMAP<LL, PR>(&model, better);
+      if (retry.result > 0 && retry.result < nlopt::MAXEVAL_REACHED &&
+          std::isfinite(retry.functionV) && retry.functionV < OptRes.functionV) {
+        OptRes = retry;
+        BMD = model.returnBMD(BMDType, BMRF, tail_prob);
+        if (!std::isfinite(BMD) || BMD <= 0) break;
+      } else {
+        model.setEST(OptRes.max_parms);
+        halve_step();
+      }
+    }
+
+    // Compute true raw probability bounds before convertresult_to_probs()
+    // applies its +1e-4 monotonicity ramp on flat asymptotes.
+    double max_lower_dnll = 0.0;
+    double max_upper_dnll = 0.0;
+    bool after_max = false;
+    for (int r = 0; r < result.rows(); r++) {
+      if (result(r, 2) == 666) {
+        after_max = true;
+        continue;
+      }
+      double dnll = result(r, 0);
+      if (std::isfinite(dnll) && dnll > 0.0) {
+        if (!after_max)
+          max_lower_dnll = (std::max)(max_lower_dnll, dnll);
+        else
+          max_upper_dnll = (std::max)(max_upper_dnll, dnll);
+      }
+    }
+    true_min_prob = 0.5 - gsl_cdf_chisq_P(2.0 * max_lower_dnll, 1.0) / 2.0;
+    true_max_prob = 0.5 + gsl_cdf_chisq_P(2.0 * max_upper_dnll, 1.0) / 2.0;
 
     // Prepare the results to form an X/Y tuple
     // X - BMD values
@@ -367,6 +417,7 @@ bmd_analysis bmd_analysis_CNC(
       y[i] = result(i, 1);
     }
     bmd_cdf cdf(x, y);
+    cdf.set_prob_bounds(true_min_prob, true_max_prob);
     rVal.BMD_CDF = cdf;
   }
 
@@ -615,7 +666,28 @@ bmd_analysis bmd_analysis_DNC(
 
   dBMDModel<LL, PR> model(dichotimousM, model_prior, fixedB, fixedV);
   signed int flags = OPTIM_USE_GENETIC | OPTIM_USE_SUBPLX;
-  optimizationResult oR = findMAP<LL, PR>(&model, flags);
+  optimizationResult oR;
+  if (needs_multistage_constraints(&model)) {
+    Eigen::MatrixXd start = Eigen::MatrixXd::Zero(model.nParms(), 1);
+    start(0, 0) = -3;
+    start(1, 0) = 1;
+    oR = fit_multistage_mle(&model, start, isExtra, 0, BMR);
+    model.setEST(oR.max_parms);
+  } else {
+    oR = findMAP<LL, PR>(&model, flags);
+  }
+  if constexpr (std::is_same_v<LL, dich_hillModelNC>) {
+    if ((prior.col(0).array() == iid_mle).all()) {
+      // Start away from a saturated asymptote, with half-response at half the maximum dose.
+      Eigen::MatrixXd start(4, 1);
+      start << -3.0, 0.0, std::log(2.0), 1.0;
+      const auto alt = findMAP<LL, PR>(&model, start, OPTIM_NO_FLAGS);
+      if (std::isfinite(alt.functionV) &&
+          (!std::isfinite(oR.functionV) || alt.functionV < oR.functionV - 1e-8))
+        oR = alt;
+      model.setEST(oR.max_parms);
+    }
+  }
   bmd_analysis rVal;
   double BMD = isExtra ? model.extra_riskBMDNC(BMR) : model.added_riskBMDNC(BMR);
 
@@ -697,9 +769,8 @@ void RescaleContinuousModel(
       degree--;
     }
   }
-  Eigen::MatrixXd temp = rescale_parms(*betas, CM, max_dose, divisor, is_logNormal, degree);
-  // fixme: in the future we might need to change a few things
-  //  if there are more complicated priors
+  Eigen::MatrixXd temp =
+      rescale_parms(*betas, CM, max_dose, divisor, is_logNormal, degree, is_const_var);
   int adverseR = 0;
   int nparms = te_b.rows();
   int tot_e = 1;

@@ -21,8 +21,9 @@ class BmdModelDichotomous(BmdModel):
 
         session = getattr(self, "session", None)
         if self.settings.priors.prior_class is PriorClass.bayesian_loud and session is not None:
-            summary = session.get_model_average_summary_for_model(self)
-            if summary is not None:
+            weights = session.get_model_average_weights_for_model(self)
+            if weights is not None:
+                prior, posterior = weights
                 return multi_lstrip(
                     f"""
                 Modeling Summary:
@@ -35,8 +36,8 @@ class BmdModelDichotomous(BmdModel):
                 {self.results.gof.tbl(self.dataset)}
 
                 LOUD Model-Average Weights:
-                Prior Weight: {summary.prior}
-                Posterior Weight: {summary.posterior}
+                Prior Weight: {prior}
+                Posterior Weight: {posterior}
 
                 Model-specific BMD values shown above are taken from the LOUD
                 model averaging result for this model.
@@ -65,30 +66,23 @@ class BmdModelDichotomous(BmdModel):
             model_settings.priors = get_dichotomous_prior(
                 self.bmd_model_class, prior_class=prior_class
             )
-        if model_settings.priors.prior_class is PriorClass.bayesian_loud:
-            model_settings = DichotomousModelSettings.model_validate(
-                {
-                    field: getattr(model_settings, field)
-                    for field in DichotomousModelSettings.model_fields
-                }
-            )
-
-        return model_settings
+        return DichotomousModelSettings.model_validate(model_settings)
 
     def _build_inputs(self) -> DichotomousAnalysis:
+        settings = DichotomousModelSettings.model_validate(self.settings)
         return DichotomousAnalysis(
             model=self.bmd_model_class,
             dataset=self.dataset,
-            priors=self.settings.priors,
-            BMD_type=self.settings.bmr_type,
-            BMR=self.settings.bmr,
-            alpha=self.settings.alpha,
-            degree=self.settings.degree,
-            samples=self.settings.samples,
-            burnin=self.settings.burnin,
-            n_chains=self.settings.n_chains,
-            seed=self.settings.seed,
-            count_all_parameters_on_boundary=self.settings.count_all_parameters_on_boundary,
+            priors=settings.priors,
+            BMD_type=settings.bmr_type,
+            BMR=settings.bmr,
+            alpha=settings.alpha,
+            degree=settings.degree,
+            samples=settings.samples,
+            burnin=settings.burnin,
+            n_chains=settings.n_chains,
+            seed=settings.seed,
+            count_all_parameters_on_boundary=settings.count_all_parameters_on_boundary,
         )
 
     def execute(self, slope_factor: bool = False) -> DichotomousResult:

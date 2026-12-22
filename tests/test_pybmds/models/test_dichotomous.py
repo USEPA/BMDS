@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pytest
+from scipy.stats import lognorm
 
 import pybmds
 from pybmds.constants import BMDS_BLANK_VALUE, PriorClass, PriorDistribution
@@ -13,6 +14,30 @@ from pybmds.types.priors import ModelPriors, Prior
 
 
 class TestBmdModelDichotomous:
+    def test_logistic_negative_log_marginal_likelihood(self, ddataset2):
+        model = dichotomous.Logistic(ddataset2, dict(priors=PriorClass.bayesian))
+        result = model.execute()
+        # Independently evaluate the binomial log likelihood and the normal and
+        # lognormal priors on the standardized dose scale used during fitting.
+        scale = max(ddataset2.doses)
+        x = np.asarray(ddataset2.doses) / scale
+        a, slope = result.parameters.values
+        b = slope * scale
+        eta = a + b * x
+        n = np.asarray(ddataset2.ns)
+        log_likelihood = np.sum(ddataset2.incidences * eta - n * np.logaddexp(0, eta))
+        log_prior = -(a**2 + np.log(b) ** 2) / 8 - np.log(8 * np.pi * b)
+
+        # Analytic negative log posterior Hessian, independent of the fitted covariance.
+        p = 1 / (1 + np.exp(-eta))
+        design = np.column_stack((np.ones_like(x), x))
+        hessian = design.T @ np.diag(n * p * (1 - p)) @ design
+        hessian += np.diag([0.25, (-0.75 - 0.25 * np.log(b)) / b**2])
+        expected = (
+            -log_likelihood - log_prior - np.log(2 * np.pi) + np.linalg.slogdet(hessian)[1] / 2
+        )
+        assert result.fit.bic_equiv == pytest.approx(expected, abs=1e-3)
+
     def test_get_param_names(self, ddataset2):
         # test normal model case
         model = dichotomous.Gamma(dataset=ddataset2)
@@ -56,7 +81,7 @@ class TestBmdModelDichotomous:
     def test_standalone_loud(self, ddataset2):
         model = dichotomous.Logistic(
             dataset=ddataset2,
-            settings={"priors": PriorClass.bayesian_loud, "samples": 500, "burnin": 50},
+            settings={"priors": PriorClass.bayesian_loud, "samples": 1000, "burnin": 100},
         )
 
         result = model.execute()
@@ -71,19 +96,32 @@ class TestBmdModelDichotomous:
         probabilities = model.dr_curve(np.asarray(model.dataset.doses), result.parameters.values)
         assert result.gof.expected == pytest.approx(probabilities * np.asarray(model.dataset.ns))
 
+    def test_probit_added_risk_bmdl(self, ddataset2):
+        model = dichotomous.Probit(
+            dataset=ddataset2, settings=dict(bmr_type=DichotomousRiskType.AddedRisk, bmr=0.1)
+        )
+
+        assert model.execute().bmdl == pytest.approx(58.669714, rel=0.005)
+
     def test_risk_type(self, ddataset2):
+        # Allow for small differences in the calculated confidence limits.
+        tolerance = 0.005
+
         # extra (default)
         model = dichotomous.Logistic(dataset=ddataset2)
-        resp1 = model.execute()
+        extra = model.execute()
         assert model.settings.bmr_type is DichotomousRiskType.ExtraRisk
+        assert extra.bmd == pytest.approx(69.584, abs=tolerance)
+        assert extra.bmdl == pytest.approx(61.194, abs=tolerance)
+        assert extra.bmdu == pytest.approx(77.947, abs=tolerance)
 
         # added
         model = dichotomous.Logistic(dataset=ddataset2, settings=dict(bmr_type=0))
-        resp2 = model.execute()
+        added = model.execute()
         assert model.settings.bmr_type is DichotomousRiskType.AddedRisk
-
-        assert not np.isclose(resp1.bmd, resp2.bmd)
-        assert resp1.bmd < resp2.bmd
+        assert added.bmd == pytest.approx(69.926, abs=tolerance)
+        assert added.bmdl == pytest.approx(61.808, abs=tolerance)
+        assert added.bmdu == pytest.approx(78.118, abs=tolerance)
 
     @pytest.mark.mpl_image_compare
     def test_dichotomous_plot(self, ddataset2):
@@ -123,13 +161,13 @@ def test_dichotomous_models(ddataset2):
     # compare bmd, bmdl, bmdu, aic values
     for Model, bmd_values, aic in [
         (dichotomous.Logistic, [69.584, 61.193, 77.945], 364.0),
-        (dichotomous.LogLogistic, [68.361, 59.795, 76.012], 365.0),
+        (dichotomous.LogLogistic, [68.178, 59.795, 77.666], 365.0),
         (dichotomous.Probit, [66.883, 58.333, 75.368], 362.1),
-        (dichotomous.LogProbit, [66.149, 58.684, 73.16], 366.3),
-        (dichotomous.Gamma, [66.061, 57.639, 73.716], 361.6),
+        (dichotomous.LogProbit, [66.145, 58.681, 78.854], 366.3),
+        (dichotomous.Gamma, [66.037, 57.639, 74.623], 361.6),
         (dichotomous.QuantalLinear, [17.679, 15.645, 20.062], 425.6),
         (dichotomous.Weibull, [64.26, 55.219, 72.815], 358.4),
-        (dichotomous.DichotomousHill, [68.178, 59.795, 75.999], 364.0),
+        (dichotomous.DichotomousHill, [68.178, 59.795, 77.666], 364.0),
     ]:
         model = Model(ddataset2)
         result = model.execute()
@@ -140,6 +178,29 @@ def test_dichotomous_models(ddataset2):
         # )
         assert pytest.approx(bmd_values, abs=0.5) == actual
         assert pytest.approx(aic, abs=3.0) == result.fit.aic
+
+
+@pytest.mark.parametrize(
+    "model,doses,ns,incidences,expected",
+    [
+        (dichotomous.Gamma, [0, 18.4, 27.8], [50, 49, 45], [2, 43, 40], [0.9356, 1.1776, 4.3718]),
+        (
+            dichotomous.LogProbit,
+            [0, 93.33, 196.4, 403.4],
+            [50] * 4,
+            [1, 4, 8, 12],
+            [158.9026, 222.8607, 359.7479],
+        ),
+    ],
+)
+def test_added_risk_profile_bounds(model, doses, ns, incidences, expected):
+    dataset = pybmds.DichotomousDataset(doses=doses, ns=ns, incidences=incidences)
+    settings = DichotomousModelSettings(
+        priors=PriorClass.frequentist_restricted, bmr_type=DichotomousRiskType.AddedRisk, bmr=0.1
+    )
+    result = model(dataset, settings).execute()
+    # Allow for interpolation of the profile at the 95% one-sided limits.
+    assert [result.bmdl, result.bmd, result.bmdu] == pytest.approx(expected, rel=0.001)
 
 
 def test_dichotomous_float_counts(ddataset3):
@@ -170,6 +231,48 @@ def test_dichotomous_multistage(ddataset2):
         # print(f"({degree}, {np.round(actual, 3).tolist()}, {round(result.fit.aic, 1)})")
         assert pytest.approx(bmd_values, abs=0.5) == actual
         assert pytest.approx(aic, abs=5.0) == result.fit.aic
+
+
+@pytest.mark.parametrize("background", [0.05, 0.4])
+def test_dichotomous_hill_probability_standard_errors(background):
+    doses = np.array([0, 0.1, 0.25, 0.5, 1, 2, 4, 8])
+    probability = background + (1 - background) * 0.8 * doses**2 / (1 + doses**2)
+    dataset = pybmds.DichotomousDataset(
+        doses=doses, ns=[1000] * len(doses), incidences=np.round(1000 * probability)
+    )
+    result = dichotomous.DichotomousHill(dataset).execute()
+    parameters = result.parameters
+    assert result.has_completed
+    assert not parameters.bounded[:2].any()
+    estimates = parameters.values[:2]
+    assert estimates == pytest.approx([background, 0.8], abs=0.01)
+    expected_se = estimates * (1 - estimates) * np.sqrt(parameters.cov.diagonal()[:2])
+    assert parameters.se[:2] == pytest.approx(expected_se)
+
+
+def test_bayesian_multistage_gof_degrees_of_freedom():
+    doses = np.linspace(0, 1, 9)
+    probability = 0.07 - 0.93 * np.expm1(-0.4 * doses - 1.5 * doses**2)
+    dataset = pybmds.DichotomousDataset(
+        doses=doses, ns=[100] * len(doses), incidences=np.round(100 * probability)
+    )
+    model = dichotomous.Multistage(dataset, dict(priors=PriorClass.bayesian, degree=2))
+    result = model.execute()
+    assert result.has_completed
+
+    background = result.parameters.values[0]
+    fitted = result.gof.expected / np.asarray(dataset.ns)
+    gradient = (1 - fitted[:, None]) * np.column_stack(
+        (np.full_like(doses, background), doses, doses**2)
+    )
+    weights = np.asarray(dataset.ns) / (fitted * (1 - fitted))
+    information = gradient.T @ (weights[:, None] * gradient)
+
+    _, prior_mean, prior_sd, _, _ = np.asarray(model.get_priors_list()).T
+    prior_variances = lognorm.var(s=prior_sd[1:], scale=np.exp(prior_mean[1:]))
+    prior_information = np.diag(1 / np.r_[prior_sd[0] ** 2, prior_variances])
+    model_df = np.trace(np.linalg.solve(information + prior_information, information))
+    assert result.gof.df == pytest.approx(len(doses) - model_df)
 
 
 def test_slope_factor(ddataset2):

@@ -95,20 +95,20 @@ double normalPOLYNOMIAL_BMD_NC::bmd_start_absolute(
   Eigen::MatrixXd theta = sdata->theta;
 
   double returnV = pow(theta(deg + 1, 0) - b[deg + 1], 2.0) + pow(theta(0, 0) - b[0], 2.0);
-  if (!sdata->isIncreasing) sdata->BMRF *= -1;
+  const double change = sdata->isIncreasing ? sdata->BMRF : -sdata->BMRF;
 
   double temp = 0.0;
   double sum = 0.0;
 
   if (deg == 1) {
-    temp = sdata->BMRF / sdata->BMD;
+    temp = change / sdata->BMD;
   } else {
     for (int i = 2; i < deg + 1; i++) {
       sum += b[i] * pow(sdata->BMD, i);
       returnV += pow(theta(i, 0) - b[i], 2.0);
     }
 
-    temp = (sdata->BMRF - sum) / sdata->BMD;
+    temp = (change - sum) / sdata->BMD;
   }
 
   returnV += pow(temp - theta(1, 0), 2.0);
@@ -246,7 +246,7 @@ double normalPOLYNOMIAL_BMD_NC::bmd_start_stddev(
   }
 
   if (n == deg + 3) {
-    temp = fabs(sum) / (sdata->BMRF * pow(fabs(b[0] + sum), b[n - 2] / 2.0));
+    temp = fabs(sum) / (sdata->BMRF * pow(fabs(b[0]), b[n - 2] / 2.0));
     returnV += pow(theta(n - 2, 0) - b[n - 2], 2.0);
   } else {
     temp = fabs(sum) / sdata->BMRF;
@@ -270,7 +270,7 @@ std::vector<double> normalPOLYNOMIAL_BMD_NC::bmd_start_stddev_clean(
 
   // non-constant or constant variance
   if (x.size() == deg + 3) {
-    temp = fabs(sum) / (BMRF * pow(fabs(x[0] + sum), x[x.size() - 2] / 2.0));
+    temp = fabs(sum) / (BMRF * pow(fabs(x[0]), x[x.size() - 2] / 2.0));
   } else {
     temp = fabs(sum) / BMRF;
   }
@@ -523,8 +523,8 @@ double normalPOLYNOMIAL_BMD_NC::bmd_absolute_bound(
   d << 0.0, BMD;
   Eigen::MatrixXd temp = mean(theta, d);
 
-  double rValue = fabs(temp(0, 0) - temp(1, 0)) - BMRF;
-  return rValue;
+  const double change = temp(1, 0) - temp(0, 0);
+  return (isIncreasing ? change : -change) - BMRF;
 }
 
 double normalPOLYNOMIAL_BMD_NC::bmd_stdev_bound(
@@ -552,7 +552,8 @@ double normalPOLYNOMIAL_BMD_NC::bmd_reldev_bound(
   else
     t = 1.0 - BMRF;
 
-  return fabs(temp(1, 0) - temp(0, 0)) - t * temp(0, 0);
+  const double change = temp(1, 0) - temp(0, 0);
+  return (isIncreasing ? change : -change) - t * temp(0, 0);
 }
 
 double normalPOLYNOMIAL_BMD_NC::bmd_extra_bound(
@@ -641,53 +642,56 @@ double normalPOLYNOMIAL_BMD_NC::bmd_hybrid_extra_bound(
 //            in  normalPOLYNOMIAL_BMD_NC::bmd_absolute(Eigen::MatrixXd theta, double BMRF, bool
 //            isIncreasing)
 //
+// Split the search at stationary points so a nonmonotone polynomial
+// cannot hide an earlier crossing between two doses on the same side.
+static std::vector<double> polynomial_roots(const std::vector<double> &c, double limit) {
+  std::vector<double> roots;
+  if (c.size() < 2) return roots;
+
+  std::vector<double> derivative;
+  for (size_t i = 1; i < c.size(); ++i) derivative.push_back(i * c[i]);
+  auto endpoints = polynomial_roots(derivative, limit);
+  endpoints.push_back(limit);
+
+  auto evaluate = [&](double x) {
+    double y = c.back();
+    for (int i = static_cast<int>(c.size()) - 2; i >= 0; --i) y = y * x + c[i];
+    return y;
+  };
+  double left = 0.0, fleft = c[0];
+  for (double right : endpoints) {
+    const double fright = evaluate(right);
+    if (fright == 0.0) {
+      roots.push_back(right);
+    } else if (fleft != 0.0 && (fleft < 0) != (fright < 0)) {
+      double lo = left, hi = right;
+      for (int i = 0; i < 100; ++i) {
+        const double mid = (lo + hi) / 2.0;
+        if (mid == lo || mid == hi) break;
+        if ((evaluate(mid) < 0) == (fleft < 0))
+          lo = mid;
+        else
+          hi = mid;
+      }
+      roots.push_back((lo + hi) / 2.0);
+    }
+    left = right;
+    fleft = fright;
+  }
+  return roots;
+}
+
 double normalPOLYNOMIAL_BMD_NC::bmd_absolute(
     Eigen::MatrixXd theta, double BMRF, bool isIncreasing
 ) {
-  double min, mid, max, mu_zero;
-  min = 0.0;
-  max = X.maxCoeff();
-  ;
-  mid = (min + max) * 0.5;
-  Eigen::MatrixXd d(3, 1);
-  d << min, mid, max;
-  Eigen::MatrixXd t_mean = mean(theta, d);
-  mu_zero = t_mean(0, 0);
-
-  int niter = 0;
-
-  while (fabs(t_mean(2, 0) - mu_zero) - BMRF < 0 && niter < 10) {
-    niter++;
-    max *= 2.0;
-
-    d << min, mid, max;
-    mid = (min + max) * 0.5;
-    t_mean = mean(theta, d);
-  }
-
-  if (niter == 10) {
-    return INFINITY;  // we have gone above a reasonable value for the
-                      // search for the BMD return INFINITY.
-  }
-  double test = fabs(t_mean(1, 0) - mu_zero) - BMRF;
-  niter = 0;
-  while (fabs(test) > 1e-7 && niter < 100) {  // zero in on the BMD
-    if (test > 0) {
-      max = mid;
-    } else {
-      min = mid;
-    }
-    mid = (min + max) * 0.5;
-    d << min, mid, max;
-    t_mean = mean(theta, d);
-    test = fabs(t_mean(1, 0) - mu_zero) - BMRF;
-    niter++;
-  }
-  if (niter > 100) {
-    // failed and could not find a BMD
-    return std::nan("-1");
-  }
-  return mid;
+  if (BMRF == 0.0) return 0.0;
+  if (!std::isfinite(BMRF) || BMRF < 0.0 || !theta.allFinite()) return INFINITY;
+  std::vector<double> coefficients(deg + 1);
+  coefficients[0] = isIncreasing ? -BMRF : BMRF;
+  for (int i = 1; i <= deg; ++i) coefficients[i] = theta(i, 0);
+  // Preserve the existing search limit of ten dose doublings.
+  const auto roots = polynomial_roots(coefficients, std::ldexp(X.maxCoeff(), 10));
+  return roots.empty() ? INFINITY : roots.front();
 }
 
 double normalPOLYNOMIAL_BMD_NC::bmd_stdev(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {
@@ -715,52 +719,8 @@ double normalPOLYNOMIAL_BMD_NC::bmd_reldev(Eigen::MatrixXd theta, double BMRF, b
 }
 
 double normalPOLYNOMIAL_BMD_NC::bmd_point(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {
-  double min = 0.0;
-  double mid = 0.0;
-  double max = 0.0;
-  double mu_zero = 0.0;
-
-  Eigen::MatrixXd d(3, 1);
-  d << min, mid, max;
-  Eigen::MatrixXd t_mean = mean(theta, d);
-  mu_zero = t_mean(0, 0);
-
-  int niter = 0;
-
-  while (isIncreasing ? t_mean(2, 0) - BMRF < 0 : t_mean(2, 0) - BMRF > 0 && niter < 10) {
-    niter++;
-    max *= 2.0;
-
-    d << min, mid, max;
-    mid = (min + max) * 0.5;
-    t_mean = mean(theta, d);
-  }
-
-  if (niter == 10 || isIncreasing ? t_mean(0, 0) > BMRF
-                                  : t_mean(0, 0) < BMRF) {  // depends on if we are
-                                                            // increasing or decreasing
-    return INFINITY;  // we have gone above a reasonable value for the
-                      // search for the BMD return INFINITY.
-  }
-  double test = t_mean(1, 0) - BMRF;
-  niter = 0;
-  while (fabs(test) > 1e-7 && niter < 100) {  // zero in on the BMD
-    if (isIncreasing ? test > 0 : test < 0) {
-      max = mid;
-    } else {
-      min = mid;
-    }
-    mid = (min + max) * 0.5;
-    d << min, mid, max;
-    t_mean = mean(theta, d);
-    test = t_mean(1, 0) - BMRF;
-    niter++;
-  }
-  if (niter > 100) {
-    // failed and could not find a BMD
-    return std::nan("-1");
-  }
-  return mid;
+  const double change = BMRF - theta(0, 0);
+  return bmd_absolute(theta, isIncreasing ? change : -change, isIncreasing);
 }
 
 double normalPOLYNOMIAL_BMD_NC::bmd_extra(Eigen::MatrixXd theta, double BMRF, bool isIncreasing) {

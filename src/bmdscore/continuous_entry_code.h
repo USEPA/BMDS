@@ -282,7 +282,8 @@ void estimate_ma_laplace(
  */
 
 void estimate_sm_laplace(
-    continuous_analysis *CA, continuous_model_result *res, bool isFast = false
+    continuous_analysis *CA, continuous_model_result *res, bool isFast = false,
+    Eigen::MatrixXd *fit_cov = nullptr
 );
 
 /* Function: estimate_sm_mcmc

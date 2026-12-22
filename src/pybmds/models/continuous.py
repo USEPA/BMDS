@@ -20,8 +20,9 @@ class BmdModelContinuous(BmdModel):
 
         session = getattr(self, "session", None)
         if self.settings.priors.prior_class is PriorClass.bayesian_loud and session is not None:
-            summary = session.get_model_average_summary_for_model(self)
-            if summary is not None:
+            weights = session.get_model_average_weights_for_model(self)
+            if weights is not None:
+                prior, posterior = weights
                 return multi_lstrip(
                     f"""
                 Modeling Summary:
@@ -34,8 +35,8 @@ class BmdModelContinuous(BmdModel):
                 {self.results.gof.tbl(disttype=self.settings.disttype)}
 
                 LOUD Model-Average Weights:
-                Prior Weight: {summary.prior}
-                Posterior Weight: {summary.posterior}
+                Prior Weight: {prior}
+                Posterior Weight: {posterior}
 
                 Model-specific BMD values shown above are taken from the LOUD
                 model averaging result for this model.
@@ -93,19 +94,7 @@ class BmdModelContinuous(BmdModel):
                 dataset=dataset,
                 dist_type=model_settings.disttype,
             )
-        if model_settings.priors.prior_class is PriorClass.bayesian_loud:
-            if model_settings.samples is None:
-                model_settings.samples = 500
-            if model_settings.burnin is None:
-                model_settings.burnin = 50
-            model_settings = ContinuousModelSettings.model_validate(
-                {
-                    field: getattr(model_settings, field)
-                    for field in ContinuousModelSettings.model_fields
-                }
-            )
-
-        return model_settings
+        return ContinuousModelSettings.model_validate(model_settings)
 
     def set_constant_variance_value(self) -> DistType:
         # set modeled variance if p-test 2 < 0.05 or not calculated, otherwise constant
@@ -115,22 +104,23 @@ class BmdModelContinuous(BmdModel):
         )
 
     def _build_inputs(self) -> ContinuousAnalysis:
+        settings = ContinuousModelSettings.model_validate(self.settings)
         return ContinuousAnalysis(
             model=self.bmd_model_class,
             dataset=self.dataset,
-            priors=self.settings.priors,
-            BMD_type=self.settings.bmr_type,
-            BMR=self.settings.bmr,
-            alpha=self.settings.alpha,
-            is_increasing=self.settings.is_increasing,
-            tail_prob=self.settings.tail_prob,
-            disttype=self.settings.disttype,
-            samples=self.settings.samples,
-            burnin=self.settings.burnin,
-            n_chains=self.settings.n_chains,
-            seed=self.settings.seed,
-            degree=self.settings.degree,
-            count_all_parameters_on_boundary=self.settings.count_all_parameters_on_boundary,
+            priors=settings.priors,
+            BMD_type=settings.bmr_type,
+            BMR=settings.bmr,
+            alpha=settings.alpha,
+            is_increasing=settings.is_increasing,
+            tail_prob=settings.tail_prob,
+            disttype=settings.disttype,
+            samples=settings.samples,
+            burnin=settings.burnin,
+            n_chains=settings.n_chains,
+            seed=settings.seed,
+            degree=settings.degree,
+            count_all_parameters_on_boundary=settings.count_all_parameters_on_boundary,
         )
 
     def execute(self) -> ContinuousResult:

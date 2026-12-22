@@ -1,14 +1,455 @@
 // unit_tests.cpp
 #include "unit_tests.h"
 
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
+#include "DichGammaBMD_NC.h"
+#include "DichHillBMD_NC.h"
+#include "DichLogLogisticBMD_NC.h"
+#include "DichLogProbitBMD_NC.h"
+#include "DichLogisticBMD_NC.h"
+#include "DichMultistageBMD_NC.h"
+#include "DichProbitBMD_NC.h"
+#include "DichQlinearBMD_NC.h"
+#include "DichWeibullBMD_NC.h"
+#include "IDPrior.h"
+#include "IDPriorMCMC.h"
 #include "assert.h"
+#include "bmd_calculate.h"
 #include "bmds_helper.h"
 #include "functional_generalized.h"
+#include "normal_POLYNOMIAL_NC.h"
+#include "normal_POWER_NC.h"
+
+namespace {
+
+void dichotomous_ma_tail_test() {
+  constexpr int n = 200;
+  // The first model supports only the 10th through 75th percentiles.
+  std::vector<double> partial(2 * n), full(2 * n), mixture(2 * n);
+  for (int i = 0; i < n; ++i) {
+    partial[i] = i < 20 ? 0.0 : i > 150 ? INFINITY : double(i);
+    full[i] = i;
+    partial[n + i] = full[n + i] = double(i) / n;
+  }
+  partial[30] = partial[29];
+  const auto original = partial;
+  dichotomous_model_result a{}, b{};
+  a.dist_numE = b.dist_numE = n;
+  a.bmd_dist = partial.data();
+  b.bmd_dist = full.data();
+  dichotomous_model_result *models[] = {&a, &b};
+  double weights[] = {0.5, 0.5};
+  dichotomousMA_result result{2, models, n, weights, mixture.data()};
+  build_dichotomous_ma_cdf(&result);
+  expect_true(partial == original);
+  expect_true(mixture[0] == 0 && mixture[n] == 0);
+  expect_true(weights[0] == 0.5 && weights[1] == 0.5);
+  expect_true(std::isnan(mixture[19]) && std::isnan(mixture[n + 19]));
+  expect_true(std::isnan(mixture[151]) && std::isnan(mixture[n + 151]));
+  for (int i : {20, 30, 100, 150}) {
+    expect_true(std::abs(mixture[n + i] - double(i) / n) < 1e-10);
+  }
+  dichotomousMA_analysis analysis{};
+  analysis.nmodels = 2;
+  BMDSMA_results summary{};
+  summary.BMD.resize(2);
+  summary.BMDL.resize(2);
+  summary.BMDU.resize(2);
+  collect_dichoMA_bmd_values(&analysis, &result, &summary, 0.05);
+  expect_true(summary.BMDL_MA == BMDS_MISSING && summary.BMDU_MA == BMDS_MISSING);
+  expect_true(std::abs(summary.BMD_MA - 100.0) < 1e-10);
+
+  // A small unresolved contribution can be narrower than one probability step.
+  weights[0] = 0.01;
+  weights[1] = 0.99;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::abs(mixture[n + 10] - (0.99 * 0.05 + 0.01 * 0.05)) < 1e-10);
+  expect_true(std::abs(mixture[n + 190] - (0.99 * 0.95 + 0.01 * 0.875)) < 1e-10);
+
+  // A missing profile has unknown probability, not zero probability.
+  for (int i = 0; i < n; ++i) partial[i] = 0.0;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::isnan(mixture[n + 100]));
+  weights[0] = 0.0;
+  weights[1] = 1.0;
+  build_dichotomous_ma_cdf(&result);
+  expect_true(std::abs(mixture[n + 100] - 0.5) < 1e-10);
+}
+
+// Reject every gradient request so L-BFGS must fail and only SBPLX can finish.
+class FallbackMultistage : public dich_multistageNC {
+ public:
+  using dich_multistageNC::dich_multistageNC;
+  int gradient_requests = 0;
+  int evaluations_after_failure = 0;
+
+  double compute_BMD_EXTRA_NC_EQUALITY(Eigen::MatrixXd theta, double *grad, double bmd, double bmr)
+      override {
+    if (grad) {
+      ++gradient_requests;
+      throw nlopt::forced_stop();
+    }
+    if (gradient_requests) ++evaluations_after_failure;
+    return dich_multistageNC::compute_BMD_EXTRA_NC_EQUALITY(theta, grad, bmd, bmr);
+  }
+};
+
+void multistage_optimizer_fallback_test() {
+  const Eigen::MatrixXd responses{{2., 100.}, {12., 100.}, {21., 100.}};
+  const Eigen::MatrixXd doses{{0.}, {0.5}, {1.}};
+  FallbackMultistage likelihood(responses, doses, 1);
+  IDPrior prior(Eigen::MatrixXd{{0., 0., 0., -18., 18.}, {0., 0., 0., 0., 18.}});
+  dBMDModel<FallbackMultistage, IDPrior> model(likelihood, prior, {false, false}, {0., 0.});
+  const Eigen::MatrixXd start{{-4.}, {0.2}};
+  const auto fit = findMAX_W_EQUALITY(&model, start, true, 0.5, 0.1);
+  expect_true(model.log_likelihood.gradient_requests > 0);
+  expect_true(model.log_likelihood.evaluations_after_failure > 0);
+  expect_true(fit.result > 0 && fit.result < nlopt::MAXEVAL_REACHED);
+  expect_true(std::isfinite(fit.functionV));
+  expect_true(std::abs(model.equality_extra(fit.max_parms, nullptr, 0.5, 0.1)) <= 1e-4);
+}
+
+template <class Constraint, class CDF>
+void check_added_risk_bounds(
+    double (*residual)(Eigen::MatrixXd, void *), CDF cdf, const char *failure
+) {
+  Eigen::MatrixXd theta(1, 1);
+  for (double intercept : {-2.0, -0.5, 0.0}) {
+    theta(0, 0) = intercept;
+    for (double dose : {0.25, 10.0, 100.0}) {
+      for (double bmr : {0.01, 0.1, 0.25}) {
+        for (bool lower : {true, false}) {
+          Constraint bound{dose, bmr, lower, 0.2};
+          // Recover the implied slope from lower - beta or beta - upper.
+          const double value = residual(theta, &bound);
+          const double beta = bound.inequality + (lower ? -value : value);
+          const double risk = cdf(intercept + beta * dose) - cdf(intercept);
+          if (!std::isfinite(risk) || std::abs(risk - bmr) > 1e-10) {
+            throw std::runtime_error(failure);
+          }
+        }
+      }
+    }
+  }
+}
+
+void dichotomous_estimate_test() {
+  const Eigen::MatrixXd responses{{2., 100.}, {12., 100.}, {21., 100.}};
+  const Eigen::MatrixXd doses{{0.}, {0.5}, {1.}};
+  dich_qlinearModelNC likelihood(responses, doses, 1);
+  IDPrior prior(Eigen::MatrixXd{{0., 0., 0., -18., 18.}, {0., 0., 0., 0., 18.}});
+  dBMDModel<dich_qlinearModelNC, IDPrior> model(likelihood, prior, {false, true}, {0., 2.});
+  auto check_missing = [&]() {
+    expect_true(std::isnan(model.added_riskBMDNC(0.1)));
+    expect_true(std::isnan(model.extra_riskBMDNC(0.1)));
+  };
+  check_missing();
+  model.theta = Eigen::MatrixXd::Zero(1, 1);
+  check_missing();
+  model.theta = Eigen::MatrixXd::Zero(2, 2);
+  check_missing();
+  model.setEST(Eigen::MatrixXd{{std::numeric_limits<double>::quiet_NaN()}, {2.}});
+  check_missing();
+  model.setEST(Eigen::MatrixXd{{std::numeric_limits<double>::infinity()}, {2.}});
+  check_missing();
+
+  // A zero intercept gives background risk 0.5. Both calculations must use the fixed slope.
+  model.theta = Eigen::MatrixXd{{0.}, {1.}};
+  expect_true(std::abs(model.added_riskBMDNC(0.1) + std::log(0.8) / 2) < 1e-12);
+  expect_true(std::abs(model.extra_riskBMDNC(0.1) + std::log(0.9) / 2) < 1e-12);
+}
+
+void added_risk_bounds_test() {
+  check_added_risk_bounds<logistic_inequality>(
+      LOGISTIC_BMD_ADDED_NC_INEQUALITY, [](double x) { return 1.0 / (1.0 + std::exp(-x)); },
+      "Logistic slope bound does not reproduce added risk"
+  );
+  check_added_risk_bounds<probit_inequality>(
+      PROBIT_BMD_ADDED_NC_INEQUALITY, [](double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); },
+      "Probit slope bound does not reproduce added risk"
+  );
+}
+
+template <class Prior>
+void prior_validation_test() {
+  const Eigen::MatrixXd valid{{iid_mle, 0, 0, 0, 0}, {iid_lognormal, -2, 1, 0, 1}, {5, 3, 0, 2, 0}};
+  Prior prior(valid);
+  auto reject = [&](const Eigen::MatrixXd &invalid) {
+    try {
+      Prior bad(invalid);
+      expect_true(false);
+    } catch (const std::invalid_argument &) {
+    }
+    try {
+      prior.set_prior(invalid);
+      expect_true(false);
+    } catch (const std::invalid_argument &) {
+    }
+    expect_true(prior.get_prior().isApprox(valid));
+  };
+  reject(Eigen::MatrixXd(0, 5));
+  reject(Eigen::MatrixXd::Zero(1, 4));
+  reject(Eigen::MatrixXd{{iid_mle, 0, 0, 1, -1}});
+  reject(Eigen::MatrixXd{{iid_normal, 0, 0, -1, 1}});
+  reject(Eigen::MatrixXd{{iid_lognormal, 0, -1, 0, 1}});
+  reject(Eigen::MatrixXd{{iid_normal, 0, 1, 0, std::numeric_limits<double>::quiet_NaN()}});
+}
+
+template <class Prior>
+void prior_mean_shift_test() {
+  // Lognormal bounds apply after exponentiating the shifted log mean.
+  Eigen::MatrixXd spec{
+      {iid_normal, 0.0, 1.0, -1.0, 1.0},
+      {iid_lognormal, 0.0, 1.0, 1.0, 2.0},
+      {iid_mle, 0.0, 0.0, -1.0, 1.0}
+  };
+  Prior prior(spec);
+  for (int i = 0; i < spec.rows(); ++i) {
+    prior.add_mean_prior(0.5, i);
+  }
+  spec(0, 1) = spec(1, 1) = 0.5;
+  if (!prior.get_prior().isApprox(spec)) {
+    throw std::runtime_error("Only in-bounds normal and lognormal means should shift");
+  }
+  for (int i = 0; i < 2; ++i) {
+    prior.add_mean_prior(1.0, i);
+    prior.add_mean_prior(-2.0, i);
+  }
+  if (!prior.get_prior().isApprox(spec)) {
+    throw std::runtime_error("Out-of-bounds shifts must leave priors unchanged");
+  }
+}
+
+void continuous_profile_limits_test() {
+  python_continuous_analysis a{};
+  a.suff_stat = a.isIncreasing = true;
+  a.alpha = 0.05;
+  a.tail_prob = 0.01;
+  a.chains = 1;
+  a.prior_cols = 5;
+  auto fit = [&]() {
+    a.n = static_cast<int>(a.doses.size());
+    a.parms = static_cast<int>(a.prior.size()) / a.prior_cols;
+    python_continuous_model_result r{};
+    r.model = a.model;
+    r.nparms = a.parms;
+    r.dist_numE = 200;
+    r.parms.resize(r.nparms);
+    r.cov.resize(r.nparms * r.nparms);
+    r.bmd_dist.resize(2 * r.dist_numE);
+    pythonBMDSCont(&a, &r);
+    return r.bmdsRes;
+  };
+
+  // C100b: the equality solver exhausts its budget before the lower cutoff.
+  a.model = cont_model::polynomial;
+  a.degree = 4;
+  a.disttype = normal;
+  a.BMD_type = CONTINUOUS_BMD_REL_DEV;
+  a.BMR = 0.05;
+  a.doses = {0, 62.5, 125, 250, 500};
+  a.Y = {24.3, 27, 31.4, 39.3, 54.2};
+  a.sd = {4.93, 3.16, 7.05, 13.2, 25.8};
+  a.n_group = {10, 10, 10, 10, 10};
+  a.prior.assign(18, 0);
+  a.prior.insert(a.prior.end(), {-1e6, -1e6, -1e6, -1e6, -1e6, -18, 1e6, 1e6, 1e6, 1e6, 1e6, 18});
+  expect_true(std::abs(fit().BMDL - 2.397059) < 0.001);
+
+  // C101b: upper refinement can fail after a valid lower crossing.
+  a.model = cont_model::power;
+  a.degree = 0;
+  a.disttype = normal_ncv;
+  a.BMD_type = CONTINUOUS_BMD_STD_DEV;
+  a.BMR = 1;
+  a.doses = {0, 0.156, 0.312, 0.625, 1.25, 2.5};
+  a.Y = {65.3, 74, 77.3, 81.3, 87.5, 92.67};
+  a.sd = {10.18253407, 9.550078534, 16.98143104, 9.834683523, 14.60972279, 8.04};
+  a.n_group = {10, 10, 10, 10, 10, 9};
+  a.prior.assign(15, 0);
+  a.prior[7] = 1;
+  a.prior.insert(a.prior.end(), {-100, -10000, 1, -18, -18, 100, 10000, 18, 18, 18});
+  expect_true(std::abs(fit().BMDL - 0.948854) < 0.001);
+}
+
+void continuous_variance_rescaling_test() {
+  constexpr double background = 4.0;
+  constexpr double max_dose = 8.0;
+  const Eigen::MatrixXd doses{{0.0}, {0.25}, {1.0}};
+  const Eigen::MatrixXd responses = Eigen::MatrixXd::Zero(doses.rows(), 1);
+
+  auto check = [&](normalLLModel &model, cont_model model_type, const Eigen::MatrixXd &parameters,
+                   bool is_const_var) {
+    Eigen::MatrixXd restored = parameters;
+    Eigen::MatrixXd prior = Eigen::MatrixXd::Zero(parameters.rows(), 5);
+    RescaleContinuousModel<IDPrior>(
+        model_type, &prior, &restored, max_dose, background, true, false, is_const_var
+    );
+    const Eigen::MatrixXd expected_mean = background * model.mean(parameters, doses);
+    if (!model.mean(restored, doses * max_dose).isApprox(expected_mean)) {
+      throw std::runtime_error("Restoring response units must multiply the mean by background");
+    }
+    const Eigen::MatrixXd expected = background * background * model.variance(parameters, doses);
+    if (!model.variance(restored, doses * max_dose).isApprox(expected)) {
+      throw std::runtime_error(
+          "Restoring response units must multiply variance by background squared"
+      );
+    }
+  };
+
+  normalPOWER_BMD_NC power_cv(responses, doses, false, true, 0);
+  const Eigen::MatrixXd power_cv_parameters{{2.0}, {1.0}, {1.0}, {std::log(2.0)}};
+  check(power_cv, cont_model::power, power_cv_parameters, true);
+
+  normalPOWER_BMD_NC power_ncv(responses, doses, false, false, 0);
+  const Eigen::MatrixXd power_ncv_parameters{{2.0}, {1.0}, {1.0}, {1.5}, {std::log(2.0)}};
+  check(power_ncv, cont_model::power, power_ncv_parameters, false);
+
+  normalEXPONENTIAL_BMD_NC exp3(responses, doses, false, false, NORMAL_EXP3_UP);
+  const Eigen::MatrixXd exp3_parameters{{2.0}, {1.0}, {0.0}, {1.0}, {1.5}, {std::log(2.0)}};
+  check(exp3, cont_model::exp_3, exp3_parameters, false);
+
+  normalPOLYNOMIAL_BMD_NC poly_cv(responses, doses, false, true, 2);
+  const Eigen::MatrixXd poly_cv_parameters{{2.0}, {1.0}, {0.5}, {std::log(2.0)}};
+  check(poly_cv, cont_model::polynomial, poly_cv_parameters, true);
+
+  normalPOLYNOMIAL_BMD_NC poly_ncv(responses, doses, false, false, 3);
+  const Eigen::MatrixXd poly_ncv_parameters{{2.0}, {1.0}, {0.5}, {-0.1}, {1.5}, {std::log(2.0)}};
+  check(poly_ncv, cont_model::polynomial, poly_ncv_parameters, false);
+}
+
+void loud_lognormal_prior_test() {
+  Eigen::MatrixXd prior{{2., 0., 1., 0., 18.}};
+  Eigen::VectorXd theta(1);
+  auto check = [&](double x, bool supported) {
+    theta(0) = x;
+    const double nlp = neg_log_prior_cpp3(theta, prior);
+    const double lp = prior_v(prior, theta);
+    if (supported) {
+      expect_true(std::isfinite(nlp) && std::isfinite(lp));
+    } else {
+      expect_true(std::isinf(nlp) && nlp > 0);
+      expect_true(std::isinf(lp) && lp < 0);
+    }
+  };
+  check(0, false);
+  check(18, true);
+  check(19, false);
+  prior(0, 4) = 40;
+  check(25, true);
+  check(40, true);
+  check(41, false);
+  prior(0, 3) = 2;
+  check(1.9, false);
+  check(2, true);
+  // Half the untruncated mass is below the median of 1.
+  prior(0, 3) = 0;
+  prior(0, 4) = 1;
+  check(1, true);
+  expect_true(
+      std::abs(prior_v(prior, theta) - std::log(2 * gsl_ran_lognormal_pdf(1, 0, 1))) < 1e-12
+  );
+}
+
+void efsa_lognormal_sd_test() {
+  constexpr double sigma = 0.25;
+  for (bool increasing : {false, true}) {
+    const double c = increasing ? 3.0 : 0.2;
+    Eigen::VectorXd parms(5);
+    // Set b = d = 1 so each forward curve has a simple closed form.
+    parms << 10.0, 1.0, c, 1.0, std::log(sigma * sigma);
+    for (double bmr : {1.0, 2.0}) {
+      auto check = [&](cont_model model, auto curve) {
+        const double dose =
+            calcLoudBMD(model, parms, CONTINUOUS_BMD_STD_DEV, bmr, true, false, increasing, 0.05);
+        expect_true(std::isfinite(dose) && dose > 0.0);
+        const double ratio = 1.0 + (c - 1.0) * curve(dose);
+        expect_true(std::abs(std::log(ratio) / sigma - (increasing ? bmr : -bmr)) < 1e-8);
+      };
+      check(l_hill_efsa, [](double x) { return x / (1.0 + x); });
+      check(l_invexp_efsa, [](double x) { return std::exp(-1.0 / x); });
+      check(l_lognormal_efsa, [](double x) {
+        return 0.5 * std::erfc(-std::log(x) / std::sqrt(2.0));
+      });
+      check(l_gamma_efsa, [](double x) { return 1.0 - std::exp(-x); });
+      check(l_lms_efsa, [](double x) { return 1.0 - std::exp(-x - x * x); });
+    }
+  }
+}
+
+void dichotomous_mle_profile_test() {
+  // D109b: the fitted upper asymptote is nearly one.
+  Eigen::MatrixXd hill_y{{0., 50.}, {3., 50.}, {2., 49.}, {9., 50.}};
+  Eigen::MatrixXd hill_x{{0.}, {229.8 / 1038.}, {489.3 / 1038.}, {1.}};
+  Eigen::MatrixXd prior{
+      {0., 0., 0., -18., 18.},
+      {0., 0., 0., -18., 18.},
+      {0., 0., 0., -18., 18.},
+      {0., 1., 0., 1., 18.}
+  };
+  for (bool extra : {false, true}) {
+    auto fit = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
+        hill_y, hill_x, prior, std::vector<bool>(4, false), std::vector<double>(4), 0, 0.1, extra,
+        0.025, 0.02
+    );
+    expect_true(std::abs(fit.BMD_CDF.inv(0.05) * 1038 - 311.916) < 0.1);
+  }
+
+  // D30b: the steep Hill profile needs a start above the unit slope.
+  hill_y << 2., 193., 2., 93., 3., 100., 20., 90.;
+  hill_x << 0., 0.78 / 3.14, 1.57 / 3.14, 1.;
+  auto steep = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
+      hill_y, hill_x, prior, std::vector<bool>(4, false), std::vector<double>(4), 0, 0.1, false,
+      0.025, 0.02
+  );
+  expect_true(std::abs(steep.BMD_CDF.inv(0.05) * 3.14 - 1.657) < 0.01);
+
+  // D116b: a negative linear coefficient is valid, negative probabilities are not.
+  Eigen::MatrixXd y{{0., 10.}, {0., 10.}, {0., 10.}, {2., 10.}, {10., 10.}, {10., 10.}};
+  Eigen::MatrixXd x{{0.}, {0.156 / 2.5}, {0.312 / 2.5}, {0.25}, {0.5}, {1.}};
+  prior.conservativeResize(3, 5);
+  prior(1, 4) = prior(2, 4) = 10000;
+  auto fit = bmd_analysis_DNC<dich_multistageNC, IDPrior>(
+      y, x, prior, std::vector<bool>(3, false), std::vector<double>(3), 2, 0.1, true, 0.025, 0.02
+  );
+  for (double count : fit.expected) expect_true(count >= 0 && count <= 10);
+  expect_true(fit.MAP_ESTIMATE(1, 0) < 0);
+  expect_true(std::abs(fit.MAP - 7.305535) < 1e-4);
+  expect_true(std::abs(fit.BMD_CDF.inv(0.05) * 2.5 - 0.288188) < 1e-3);
+}
+
+void nctr_convergence_test() {
+  expect_true(nctr_converged(nlopt::SUCCESS, 1.0));
+  expect_true(nctr_converged(nlopt::XTOL_REACHED, 0.0));
+  expect_true(!nctr_converged(nlopt::FAILURE, 1.0));
+  expect_true(!nctr_converged(nlopt::MAXEVAL_REACHED, 1.0));
+  expect_true(!nctr_converged(nlopt::MAXTIME_REACHED, 1.0));
+  expect_true(!nctr_converged(nlopt::SUCCESS, std::numeric_limits<double>::quiet_NaN()));
+  expect_true(!nctr_converged(nlopt::SUCCESS, std::numeric_limits<double>::infinity()));
+}
+
+}  // namespace
 
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
+  nctr_convergence_test();
+  dichotomous_mle_profile_test();
+  dichotomous_ma_tail_test();
+  multistage_optimizer_fallback_test();
+  dichotomous_estimate_test();
+  added_risk_bounds_test();
+  prior_validation_test<IDPrior>();
+  prior_validation_test<IDPriorMCMC>();
+  prior_mean_shift_test<IDPrior>();
+  prior_mean_shift_test<IDPriorMCMC>();
+  continuous_variance_rescaling_test();
+  continuous_profile_limits_test();
+  efsa_lognormal_sd_test();
+  loud_lognormal_prior_test();
   objfunc_test();
   // Nlogist_probs_test();
   //// Nctr_probs_test();
@@ -24,6 +465,9 @@ int run_all_unitTests() {
   additional_dicho_calcs_test();
   // rg_dg_test();
   // bridge_sample_test();
+  dicho_constraint_gradients_test();
+  dicho_constraint_gradients_test();
+  dicho_profile_bmdu_test();
 
   return 0;
 }
@@ -57,6 +501,13 @@ void dicho_loud_model_fit_test() {
   struct fitResult fitOut;
   fitOut.BMD = bmd;
 
+  // These tests transform saved draws without sampling from the priors.
+  auto fit_draws = [&](auto fit, const Eigen::MatrixXd &draws) {
+    fitIn.priorr = Eigen::MatrixXd::Zero(draws.cols(), 5);
+    fitIn.priorr.col(4).setConstant(1e8);
+    fit(&fitIn, &fitOut, draws);
+  };
+
   // QLINEAR
   fitIn.model = dich_model::d_qlinear;
   const Eigen::MatrixXd R_qlinear{
@@ -81,7 +532,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_qlinear(&fitIn, &fitOut, R_qlinear);
+  fit_draws(fit_qlinear, R_qlinear);
 
   expect_true(parms_qlinear.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_qlinear.isApprox(fitOut.BMD, 1.5e-6));
@@ -111,7 +562,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_logistic(&fitIn, &fitOut, R_logistic);
+  fit_draws(fit_logistic, R_logistic);
 
   expect_true(parms_logistic.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_logistic.isApprox(fitOut.BMD, 1.5e-6));
@@ -140,7 +591,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_probit(&fitIn, &fitOut, R_probit);
+  fit_draws(fit_probit, R_probit);
 
   expect_true(parms_probit.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_probit.isApprox(fitOut.BMD, 1.5e-6));
@@ -169,7 +620,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_mstage2(&fitIn, &fitOut, R_mstage2);
+  fit_draws(fit_mstage2, R_mstage2);
 
   expect_true(parms_mstage2.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_mstage2.isApprox(fitOut.BMD, 1.5e-6));
@@ -198,7 +649,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_loglogistic(&fitIn, &fitOut, R_loglogistic);
+  fit_draws(fit_loglogistic, R_loglogistic);
 
   expect_true(parms_loglogistic.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_loglogistic.isApprox(fitOut.BMD, 1.5e-6));
@@ -227,7 +678,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_logprobit(&fitIn, &fitOut, R_logprobit);
+  fit_draws(fit_logprobit, R_logprobit);
 
   expect_true(parms_logprobit.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_logprobit.isApprox(fitOut.BMD, 1.5e-6));
@@ -256,7 +707,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_dhill(&fitIn, &fitOut, R_dhill);
+  fit_draws(fit_dhill, R_dhill);
 
   expect_true(parms_dhill.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_dhill.isApprox(fitOut.BMD, 1.5e-6));
@@ -285,7 +736,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_weibull(&fitIn, &fitOut, R_weibull);
+  fit_draws(fit_weibull, R_weibull);
 
   expect_true(parms_weibull.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_weibull.isApprox(fitOut.BMD, 1.5e-6));
@@ -314,7 +765,7 @@ void dicho_loud_model_fit_test() {
   parms.resize(iter, numParms);
 
   fitOut.parms = parms;
-  fit_dgamma(&fitIn, &fitOut, R_dgamma);
+  fit_draws(fit_dgamma, R_dgamma);
 
   expect_true(parms_dgamma.isApprox(fitOut.parms, 1.5e-6));
   expect_true(BMD_dgamma.isApprox(fitOut.BMD, 1.5e-6));
@@ -1522,7 +1973,7 @@ void rg_dg_test() {
     isNegative[i] = false;
   }
 
-  rg(iter, log_mu, log_cov, isNegative, g_estimate);
+  rg(iter, log_mu, log_cov, isNegative, g_estimate, 421);
   Eigen::VectorXd means = g_estimate.colwise().mean().transpose();
 
   Eigen::VectorXd expectedMeans{{10.1447911, 17.5885146, 1.2575260, 0.5929534}};
@@ -1598,7 +2049,7 @@ void bridge_sample_test() {
   Eigen::MatrixXd priorr{
       {5, 19.0000000, 10.61764, 0.2050385, 1},
       {5, 18.0000000, 15.85227, 0.1968161, 1},
-      {2, 0.4700036, 0.42100, BMDS_MISSING, 1},
+      {2, 0.4700036, 0.42100, 0, 40},
       {4, 19.0000000, 14.61307, BMDS_MISSING, 1}
   };
 
@@ -1621,7 +2072,7 @@ void bridge_sample_test() {
     mu.row(i) = model_fun(R.row(i), cvInput.doses);
   }
 
-  bridge_sample(R, mu, &cvInput, &cvPowerOut, priorr, isNegative);
+  bridge_sample(R, mu, &cvInput, &cvPowerOut, priorr, isNegative, 421);
   double expected_waic = -112.5453;
   expect_true(essentiallyEqual(expected_waic, cvPowerOut.waic, 0.001));
 
@@ -2143,4 +2594,224 @@ void additional_dicho_calcs_test() {
   expect_true(essentiallyEqual(bmdsAOD.dfRed, expDFRed, 1));
   expect_true(essentiallyEqual(bmdsAOD.pvFit, expPVFit, 1e-3));
   expect_true(essentiallyEqual(bmdsAOD.pvRed, expPVRed, 1e-3));
+}
+
+void dicho_constraint_gradients_test() {
+  const double eps = 1e-7;
+  const double absTol = 1e-7;
+  const double relTol = 1e-6;
+
+  auto checkGradient = [&](const Eigen::VectorXd &theta,
+                           const std::function<double(const Eigen::VectorXd &, double *)> &fn) {
+    const int n = static_cast<int>(theta.size());
+    std::vector<double> analytic(n, 0.0);
+    fn(theta, analytic.data());
+
+    for (int i = 0; i < n; ++i) {
+      Eigen::VectorXd theta_plus = theta;
+      Eigen::VectorXd theta_minus = theta;
+      theta_plus(i) += eps;
+      theta_minus(i) -= eps;
+
+      const double f_plus = fn(theta_plus, nullptr);
+      const double f_minus = fn(theta_minus, nullptr);
+      const double fd = (f_plus - f_minus) / (2.0 * eps);
+
+      const double diff = std::fabs(analytic[i] - fd);
+      const double tol = absTol + relTol * std::fabs(fd);
+      expect_true(std::isfinite(analytic[i]) && std::isfinite(fd) && diff <= tol);
+    }
+  };
+
+  Eigen::MatrixXd Y(3, 2);
+  Y << 2.0, 50.0, 10.0, 50.0, 35.0, 50.0;
+
+  Eigen::MatrixXd X(3, 1);
+  X << 0.0, 1.0, 5.0;
+
+  const double BMR = 0.10;
+  const double BMD = 2.5;
+  const double BMD_sub1 = 0.4;
+  const double inequality = 1.5;
+
+  // 1. Dichotomous Hill
+  {
+    dich_hillModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(3);
+    theta << -1.5, 0.8, -0.5;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+
+    for (bool geq : {true, false}) {
+      for (double bmd_val : {BMD, BMD_sub1}) {
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_EXTRA_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_ADDED_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+      }
+    }
+  }
+
+  // 2. Dichotomous Log-Logistic
+  {
+    dich_loglogisticModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(2);
+    theta << -1.8, -0.4;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+
+    for (bool geq : {true, false}) {
+      for (double bmd_val : {BMD, BMD_sub1}) {
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_EXTRA_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+        checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+          return model.compute_BMD_ADDED_NC_INEQUALITY(th, bmd_val, BMR, inequality, geq, g);
+        });
+      }
+    }
+  }
+
+  // 3. Dichotomous Gamma
+  {
+    dich_gammaModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(3);
+    theta << -1.6, 1.5, 1.0;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+
+  // 4. Dichotomous Weibull
+  {
+    dich_weibullModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(3);
+    theta << -1.6, 1.3, 1.0;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+
+  // 5. Dichotomous Quantal-Linear
+  {
+    dich_qlinearModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(1);
+    theta << -1.6;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+
+  // 6. Dichotomous Log-Probit
+  {
+    dich_logProbitModelNC model(Y, X, 0);
+    Eigen::VectorXd theta(2);
+    theta << -1.6, -0.3;
+
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, true);
+    });
+    checkGradient(theta, [&](const Eigen::VectorXd &th, double *g) {
+      return model.BMR_CONSTRAINT(th, g, BMR, false);
+    });
+  }
+}
+
+void dicho_profile_bmdu_test() {
+  auto run_dicho = [](int model, const std::vector<double> &doses, const std::vector<double> &Y,
+                      const std::vector<double> &n_group, const std::vector<double> &prior,
+                      int parms, int bmd_type, double bmr) {
+    python_dichotomous_analysis anal{};
+    anal.model = model;
+    anal.n = static_cast<int>(doses.size());
+    anal.Y = Y;
+    anal.doses = doses;
+    anal.n_group = n_group;
+    anal.prior = prior;
+    anal.BMD_type = bmd_type;
+    anal.BMR = bmr;
+    anal.alpha = 0.05;
+    anal.degree = 2;
+    anal.samples = 0;
+    anal.burnin = 0;
+    anal.parms = parms;
+    anal.prior_cols = 5;
+    anal.countAllParmsOnBoundary = false;
+
+    python_dichotomous_model_result res{};
+    res.model = anal.model;
+    res.nparms = anal.parms;
+    res.dist_numE = 200;
+    res.parms.assign(res.nparms, BMDS_MISSING);
+    res.cov.assign(res.nparms * res.nparms, BMDS_MISSING);
+    res.bmd_dist.assign(res.dist_numE * 2, BMDS_MISSING);
+
+    pythonBMDSDicho(&anal, &res);
+    return res;
+  };
+
+  // D1 (ddataset2): Log-Probit & Log-Logistic must follow migrating logit(g)
+  // along the upper profile walk instead of stalling at logit(g) = -18.
+  const std::vector<double> d1_doses{0, 50, 100, 150, 200};
+  const std::vector<double> d1_Y{0, 5, 30, 65, 90};
+  const std::vector<double> d1_n{100, 100, 100, 100, 100};
+  // Column-major 3x5 uniform priors: [type, p1, p2, lb, ub]
+  const std::vector<double> prior_3parm{0, 0, 0, 0, 0, 0, 0, 0, 0, -18, -18, 0.0001, 18, 18, 18};
+
+  // 1. Log-Probit (D1, Extra Risk, BMR = 0.10): BMDU ~ 78.8538 (previously 73.153)
+  {
+    auto res = run_dicho(dich_model::d_logprobit, d1_doses, d1_Y, d1_n, prior_3parm, 3, 1, 0.10);
+    expect_true(res.bmdsRes.validResult);
+    expect_true(essentiallyEqual(res.bmdsRes.BMD, 66.1448, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDL, 58.6806, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDU, 78.8538, 1e-3));
+  }
+
+  // 2. Log-Logistic (D1, Extra Risk, BMR = 0.10): BMDU ~ 77.6663 (previously 76.00)
+  {
+    auto res = run_dicho(dich_model::d_loglogistic, d1_doses, d1_Y, d1_n, prior_3parm, 3, 1, 0.10);
+    expect_true(res.bmdsRes.validResult);
+    expect_true(essentiallyEqual(res.bmdsRes.BMD, 68.1781, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDL, 59.7952, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDU, 77.6663, 1e-3));
+  }
+
+  // 3. Dichotomous Hill (high-background, Added Risk, BMR = 0.50):
+  // Upper profile likelihood saturates below critical threshold -> unbounded BMDU (-9999).
+  // Also verifies BMD_type = 2 (Added Risk) is not treated as Extra Risk.
+  {
+    const std::vector<double> hb_Y{44, 52, 70, 86, 95};
+    // Column-major 4x5 uniform priors for Dichotomous Hill (g, v, a, b)
+    const std::vector<double> prior_hill{0, 0, 0,   0,   0,   0,     0,  0,  0,  0,
+                                         0, 0, -18, -18, -18, 1e-08, 18, 18, 18, 18};
+    auto res = run_dicho(dich_model::d_hill, d1_doses, hb_Y, d1_n, prior_hill, 4, 2, 0.50);
+    expect_true(res.bmdsRes.validResult);
+    expect_true(essentiallyEqual(res.bmdsRes.BMD, 219.737, 1e-3));
+    expect_true(essentiallyEqual(res.bmdsRes.BMDL, 150.328, 1e-3));
+    expect_true(res.bmdsRes.BMDU == BMDS_MISSING);
+  }
 }

@@ -21,7 +21,8 @@ def test_loud_display_helpers_cover_numeric_and_text_values():
     assert _display_blank_value("value") == "value"
     assert _display_loud_summary_value(1.25) == "1.25"
     assert _display_loud_summary_value("value") == "value"
-    assert _display_loud_loglikelihood(1.25) == "-1.25"
+    assert _display_loud_loglikelihood(1.25) == "1.25"
+    assert _display_loud_loglikelihood(-1.25) == "-1.25"
     assert _display_loud_loglikelihood("value") == "value"
 
 
@@ -71,20 +72,41 @@ class TestContinuousModelSettings:
             (1.0, ContinuousRiskType.StandardDeviation, "1.0 Standard Deviation"),
             (0.1, ContinuousRiskType.RelativeDeviation, "10% Relative Deviation"),
             (1, ContinuousRiskType.AbsoluteDeviation, "1.0 Absolute Deviation"),
-            (1, ContinuousRiskType.HybridAdded, "1.0 Hybrid Added"),
             (1, ContinuousRiskType.HybridExtra, "1.0 Hybrid Extra"),
             (1, ContinuousRiskType.Extra, "1.0 Extra"),
             (1, ContinuousRiskType.HybridExtra, "1.0 Hybrid Extra"),
-            (1, ContinuousRiskType.HybridAdded, "1.0 Hybrid Added"),
         ],
     )
     def test_bmr_text(self, bmr, bmr_type, expected_text):
         settings = ContinuousModelSettings(bmr=bmr, bmr_type=bmr_type)
         assert settings.bmr_text == expected_text
 
+    def test_docx_confidence_level_display(self):
+        settings = [ContinuousModelSettings(alpha=alpha) for alpha in (0.025, 0.07, 0.07)]
+
+        data = ContinuousModelSettings.docx_table_data(settings, results=None)
+
+        assert data["Confidence Level (one sided)"] == "0.93, 0.975"
+
     def test_no_extra(self):
         with pytest.raises(ValidationError):
             ContinuousModelSettings(foo=123)
+
+    def test_hybrid_added_risk_is_rejected(self):
+        with pytest.raises(ValidationError, match="bmr_type"):
+            ContinuousModelSettings(bmr_type=7)
+
+    @pytest.mark.parametrize("bmr_type", list(ContinuousRiskType))
+    def test_loud_bmr_types(self, bmr_type):
+        settings = ContinuousModelSettings(priors=PriorClass.bayesian, bmr_type=bmr_type)
+        assert settings.bmr_type is bmr_type
+
+        if bmr_type in (ContinuousRiskType.StandardDeviation, ContinuousRiskType.RelativeDeviation):
+            settings = ContinuousModelSettings(priors=PriorClass.bayesian_loud, bmr_type=bmr_type)
+            assert settings.bmr_type is bmr_type
+        else:
+            with pytest.raises(ValidationError, match="Standard Deviation or Relative Deviation"):
+                ContinuousModelSettings(priors=PriorClass.bayesian_loud, bmr_type=bmr_type)
 
     def test_loud_mcmc_settings(self):
         settings = ContinuousModelSettings(n_chains=4, seed=123)

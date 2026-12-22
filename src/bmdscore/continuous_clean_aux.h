@@ -25,7 +25,7 @@ Eigen::MatrixXd createSuffStat(Eigen::MatrixXd Y, Eigen::MatrixXd X, bool is_log
 
 Eigen::MatrixXd rescale_parms(
     Eigen::MatrixXd parms, cont_model model, double max_dose, double bkground, bool is_logNormal,
-    int degree = 2
+    int degree = 2, bool is_const_var = true
 );
 
 Eigen::MatrixXd rescale_cov_matrix(
