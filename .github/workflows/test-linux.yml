@@ -118,7 +118,7 @@ jobs:
 
   bmdscore:
     needs: setup-vcpkg
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     env:
       VCPKG_HOST_TRIPLET: x64-linux
     steps:
