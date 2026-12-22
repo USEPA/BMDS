@@ -52,7 +52,7 @@ jobs:
 
       - uses: pypa/cibuildwheel@v3.3.0
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp315-*"
           CIBW_SKIP: "*musllinux* *win32*"
           CIBW_TEST_COMMAND: pytest {project}/tests
           CIBW_TEST_EXTRAS: dev
