@@ -17,14 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pybmds:
+  setup-vcpkg:
     runs-on: ubuntu-24.04
     env:
-      generateDocx: ${{ inputs.generateDocx }}
       VCPKG_HOST_TRIPLET: x64-linux
     steps:
       - uses: actions/checkout@v4
-
       - name: Cache vcpkg dependencies
         id: cache-vcpkg-deps
         uses: actions/cache@v4
@@ -44,7 +42,19 @@ jobs:
         run: |
           ./vcpkg/bootstrap-vcpkg.sh
           ./vcpkg/vcpkg install --host-triplet="$VCPKG_HOST_TRIPLET" --overlay-ports=./vendor/ports
-
+  pybmds:
+    needs: setup-vcpkg
+    runs-on: ubuntu-24.04
+    env:
+      generateDocx: ${{ inputs.generateDocx }}
+      VCPKG_HOST_TRIPLET: x64-linux
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore vcpkg dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg_installed
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -107,14 +117,14 @@ jobs:
           retention-days: 14
 
   bmdscore:
+    needs: setup-vcpkg
     runs-on: ubuntu-22.04
     env:
       VCPKG_HOST_TRIPLET: x64-linux
     steps:
       - uses: actions/checkout@v4
-      - name: Cache vcpkg dependencies
-        id: cache-vcpkg-deps
-        uses: actions/cache@v4
+      - name: Restore vcpkg dependencies
+        uses: actions/cache/restore@v4
         with:
           path: vcpkg_installed
           key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}

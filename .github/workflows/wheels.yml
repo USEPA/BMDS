@@ -50,9 +50,9 @@ jobs:
           echo VCPKG_HOST_TRIPLET="$VCPKG_HOST_TRIPLET" >> $GITHUB_ENV
           echo $VCPKG_HOST_TRIPLET
 
-      - uses: pypa/cibuildwheel@v3.3.0
+      - uses: pypa/cibuildwheel@v4.4.0
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp315-*"
           CIBW_SKIP: "*musllinux* *win32*"
           CIBW_TEST_COMMAND: pytest {project}/tests
           CIBW_TEST_EXTRAS: dev
