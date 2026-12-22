@@ -265,7 +265,7 @@ tail_prob            - Used by the Hybrid approach only to define "adverse" resp
 template <class LL, class PR>
 optimizationResult cfindMAX_W_EQUALITY(
     cBMDModel<LL, PR> *M, Eigen::MatrixXd start, contbmd BMDType, double BMD, double BMRF,
-    bool isInc, double tail_prob
+    bool isInc, double tail_prob, bool allow_slsqp
 ) {
   // cout << start << endl << endl;
   int opt_iter = 0;  // try several different optimization methods
@@ -303,8 +303,10 @@ optimizationResult cfindMAX_W_EQUALITY(
   info.add_info = tail_prob;
   ///////////////////////////////////////////////////////////////////////////////
 
-  while (opt_iter < 2 && !good_opt) {
-    nlopt::opt opt(nlopt::LD_AUGLAG, M->nParms());       // alternate optimizer
+  while (opt_iter < (allow_slsqp ? 3 : 2) && !good_opt) {
+    const bool slsqp = opt_iter == 2;
+    if (slsqp) x.assign(start.data(), start.data() + start.size());
+    nlopt::opt opt(slsqp ? nlopt::LD_SLSQP : nlopt::LD_AUGLAG, M->nParms());
     nlopt::opt local_opt(nlopt::LD_LBFGS, M->nParms());  // BOBYQA
     nlopt::opt local_opt2(nlopt::LN_SBPLX, M->nParms());
     /////////////////////////////////////////////////////////
@@ -322,14 +324,14 @@ optimizationResult cfindMAX_W_EQUALITY(
 
     if (opt_iter == 0)
       opt.set_local_optimizer((const nlopt::opt)local_opt);
-    else
+    else if (!slsqp)
       opt.set_local_optimizer((const nlopt::opt)local_opt2);
     /////////////////////////////////////////////////////////
     opt.add_equality_constraint(cequality_constraint<LL, PR>, &info, 1e-4);
     opt.set_min_objective(neg_pen_likelihood<LL, PR>, M);
     opt.set_lower_bounds(lb);
     opt.set_upper_bounds(ub);
-    opt.set_xtol_abs(5e-5);
+    opt.set_xtol_abs(slsqp ? 1e-9 : 5e-5);
     opt.set_maxeval(20000);
     ///////////////////////////////////////////////
 
@@ -668,7 +670,7 @@ template <class LL, class PR>
 Eigen::MatrixXd profile_cBMDNC(
     cBMDModel<LL, PR> *M, contbmd BMDType, const double BMD, const double BMRF,
     const double tail_prob, const double BMDchange, const double target, bool isIncreasing,
-    bool refine_profile, Eigen::MatrixXd &better
+    bool refine_profile, Eigen::MatrixXd &better, int max_steps
 ) {
   const double totalChange = target + 0.05;  // continue slightly past the requested limit
   Eigen::MatrixXd parms = M->getEST();
@@ -715,7 +717,7 @@ Eigen::MatrixXd profile_cBMDNC(
       optimizationResult cur =
           (M->type_of_profile(BMDType) == PROFILE_EQUALITY)
               ? cfindMAX_W_EQUALITY<LL, PR>(
-                    M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob
+                    M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob, refine_profile
                 )
               : cfindMAX_W_BOUND<LL, PR>(M, cand, BMDType, cand_bmd, BMRF, isIncreasing, tail_prob);
       if (cur.result <= 0 || cur.result >= nlopt::MAXEVAL_REACHED ||
@@ -744,7 +746,8 @@ Eigen::MatrixXd profile_cBMDNC(
 
   result << MAP_LIKE, BMD, 666;
   CL.push_back(result);
-  for (int direction : {-1, 1}) {
+  const auto center = CL.begin();
+  auto walk = [&](int direction, double step, int steps) {
     parms = M->getEST();
     double dose = BMD;
     double drop = 0;
@@ -755,8 +758,8 @@ Eigen::MatrixXd profile_cBMDNC(
         CL.push_back(point);
     };
 
-    for (int i = 0; i < 300 && std::abs(drop) < totalChange; ++i) {
-      const double next = dose * (1 + direction * BMDchange);
+    for (int i = 0; i < steps && std::abs(drop) < totalChange; ++i) {
+      const double next = dose * (1 + direction * step);
       if (!std::isfinite(next) || next == dose) break;
       oR = solve_profile_step(parms, next);
       const double next_drop = oR.functionV - MAP_LIKE;
@@ -765,16 +768,19 @@ Eigen::MatrixXd profile_cBMDNC(
       // Refine the bracket using the nearby fit before converting to probabilities.
       if (refine_profile && !better.size() && drop < target && next_drop > target) {
         double inside = dose, outside = next;
+        bool refined = false;
         for (int j = 0; j < 24; ++j) {
           const double mid = (inside + outside) / 2;
           if (mid == inside || mid == outside) break;
           auto trial = solve_profile_step(parms, mid);
           const double error = trial.functionV - MAP_LIKE - target;
-          if (!std::isfinite(error) || better.size()) return Eigen::MatrixXd(0, 3);
+          if (better.size()) return false;
+          if (!std::isfinite(error)) break;
           if (std::abs(error) < 1e-5 || j == 23) {
-            if (std::abs(error) > 1e-3) return Eigen::MatrixXd(0, 3);
+            if (std::abs(error) > 1e-3) break;
             result << trial.functionV, mid, trial.result;
             append(result);
+            refined = true;
             break;
           }
           parms = trial.max_parms;
@@ -783,6 +789,7 @@ Eigen::MatrixXd profile_cBMDNC(
           else
             outside = mid;
         }
+        if (!refined) return false;
       }
 
       result << oR.functionV, next, oR.result;
@@ -791,6 +798,18 @@ Eigen::MatrixXd profile_cBMDNC(
       drop = next_drop;
       parms = oR.max_parms;
     }
+    return true;
+  };
+
+  if (!walk(-1, BMDchange, max_steps)) return Eigen::MatrixXd(0, 3);
+  // Retry upper refinement without discarding a completed lower profile.
+  double upper_step = BMDchange;
+  while (!walk(1, upper_step, max_steps)) {
+    if (better.size() || CL.front()(0, 0) - MAP_LIKE < target) return Eigen::MatrixXd(0, 3);
+    if (max_steps >= 1200) break;
+    CL.erase(std::next(center), CL.end());
+    upper_step *= 0.5;
+    max_steps *= 2;
   }
 
   // Take the lists and put them in one big

@@ -22,6 +22,7 @@
 #include "bmd_calculate.h"
 #include "bmds_helper.h"
 #include "functional_generalized.h"
+#include "normal_POLYNOMIAL_NC.h"
 #include "normal_POWER_NC.h"
 
 namespace {
@@ -224,6 +225,57 @@ void prior_mean_shift_test() {
   }
 }
 
+void continuous_profile_limits_test() {
+  python_continuous_analysis a{};
+  a.suff_stat = a.isIncreasing = true;
+  a.alpha = 0.05;
+  a.tail_prob = 0.01;
+  a.chains = 1;
+  a.prior_cols = 5;
+  auto fit = [&]() {
+    a.n = static_cast<int>(a.doses.size());
+    a.parms = static_cast<int>(a.prior.size()) / a.prior_cols;
+    python_continuous_model_result r{};
+    r.model = a.model;
+    r.nparms = a.parms;
+    r.dist_numE = 200;
+    r.parms.resize(r.nparms);
+    r.cov.resize(r.nparms * r.nparms);
+    r.bmd_dist.resize(2 * r.dist_numE);
+    pythonBMDSCont(&a, &r);
+    return r.bmdsRes;
+  };
+
+  // C100b: the equality solver exhausts its budget before the lower cutoff.
+  a.model = cont_model::polynomial;
+  a.degree = 4;
+  a.disttype = normal;
+  a.BMD_type = CONTINUOUS_BMD_REL_DEV;
+  a.BMR = 0.05;
+  a.doses = {0, 62.5, 125, 250, 500};
+  a.Y = {24.3, 27, 31.4, 39.3, 54.2};
+  a.sd = {4.93, 3.16, 7.05, 13.2, 25.8};
+  a.n_group = {10, 10, 10, 10, 10};
+  a.prior.assign(18, 0);
+  a.prior.insert(a.prior.end(), {-1e6, -1e6, -1e6, -1e6, -1e6, -18, 1e6, 1e6, 1e6, 1e6, 1e6, 18});
+  expect_true(std::abs(fit().BMDL - 2.397059) < 0.001);
+
+  // C101b: upper refinement can fail after a valid lower crossing.
+  a.model = cont_model::power;
+  a.degree = 0;
+  a.disttype = normal_ncv;
+  a.BMD_type = CONTINUOUS_BMD_STD_DEV;
+  a.BMR = 1;
+  a.doses = {0, 0.156, 0.312, 0.625, 1.25, 2.5};
+  a.Y = {65.3, 74, 77.3, 81.3, 87.5, 92.67};
+  a.sd = {10.18253407, 9.550078534, 16.98143104, 9.834683523, 14.60972279, 8.04};
+  a.n_group = {10, 10, 10, 10, 10, 9};
+  a.prior.assign(15, 0);
+  a.prior[7] = 1;
+  a.prior.insert(a.prior.end(), {-100, -10000, 1, -18, -18, 100, 10000, 18, 18, 18});
+  expect_true(std::abs(fit().BMDL - 0.948854) < 0.001);
+}
+
 void continuous_variance_rescaling_test() {
   constexpr double background = 4.0;
   constexpr double max_dose = 8.0;
@@ -237,6 +289,10 @@ void continuous_variance_rescaling_test() {
     RescaleContinuousModel<IDPrior>(
         model_type, &prior, &restored, max_dose, background, true, false, is_const_var
     );
+    const Eigen::MatrixXd expected_mean = background * model.mean(parameters, doses);
+    if (!model.mean(restored, doses * max_dose).isApprox(expected_mean)) {
+      throw std::runtime_error("Restoring response units must multiply the mean by background");
+    }
     const Eigen::MatrixXd expected = background * background * model.variance(parameters, doses);
     if (!model.variance(restored, doses * max_dose).isApprox(expected)) {
       throw std::runtime_error(
@@ -256,6 +312,14 @@ void continuous_variance_rescaling_test() {
   normalEXPONENTIAL_BMD_NC exp3(responses, doses, false, false, NORMAL_EXP3_UP);
   const Eigen::MatrixXd exp3_parameters{{2.0}, {1.0}, {0.0}, {1.0}, {1.5}, {std::log(2.0)}};
   check(exp3, cont_model::exp_3, exp3_parameters, false);
+
+  normalPOLYNOMIAL_BMD_NC poly_cv(responses, doses, false, true, 2);
+  const Eigen::MatrixXd poly_cv_parameters{{2.0}, {1.0}, {0.5}, {std::log(2.0)}};
+  check(poly_cv, cont_model::polynomial, poly_cv_parameters, true);
+
+  normalPOLYNOMIAL_BMD_NC poly_ncv(responses, doses, false, false, 3);
+  const Eigen::MatrixXd poly_ncv_parameters{{2.0}, {1.0}, {0.5}, {-0.1}, {1.5}, {std::log(2.0)}};
+  check(poly_ncv, cont_model::polynomial, poly_ncv_parameters, false);
 }
 
 void loud_lognormal_prior_test() {
@@ -383,6 +447,7 @@ int run_all_unitTests() {
   prior_mean_shift_test<IDPrior>();
   prior_mean_shift_test<IDPriorMCMC>();
   continuous_variance_rescaling_test();
+  continuous_profile_limits_test();
   efsa_lognormal_sd_test();
   loud_lognormal_prior_test();
   objfunc_test();

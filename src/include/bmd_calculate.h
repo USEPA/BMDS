@@ -345,15 +345,21 @@ bmd_analysis bmd_analysis_CNC(
     const bool refine_profile = (prior.prior_spec.col(0).array() == iid_mle).all();
     const double target = gsl_cdf_chisq_Pinv(1.0 - 2 * alpha, 1) / 2.0;
     constexpr int max_attempts = 5;
+    int max_steps = 300;
+    // Keep the profile's dose range when a retry halves the step size.
+    auto halve_step = [&]() {
+      step_size *= 0.5;
+      if (refine_profile) max_steps *= 2;
+    };
     for (int attempt = 0; attempt < max_attempts; ++attempt) {
       Eigen::MatrixXd better;
       result = profile_cBMDNC<LL, PR>(
           &model, BMDType, BMD, BMRF, tail_prob, step_size, target, isIncreasing, refine_profile,
-          better
+          better, max_steps
       );
       if (better.size() == 0) {
         if (result.rows() > 5) break;
-        step_size *= 0.5;
+        halve_step();
         continue;
       }
 
@@ -368,7 +374,7 @@ bmd_analysis bmd_analysis_CNC(
         if (!std::isfinite(BMD) || BMD <= 0) break;
       } else {
         model.setEST(OptRes.max_parms);
-        step_size *= 0.5;
+        halve_step();
       }
     }
 
