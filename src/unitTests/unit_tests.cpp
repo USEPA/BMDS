@@ -317,6 +317,47 @@ void efsa_lognormal_sd_test() {
   }
 }
 
+void dichotomous_mle_profile_test() {
+  // D109b: the fitted upper asymptote is nearly one.
+  Eigen::MatrixXd hill_y{{0., 50.}, {3., 50.}, {2., 49.}, {9., 50.}};
+  Eigen::MatrixXd hill_x{{0.}, {229.8 / 1038.}, {489.3 / 1038.}, {1.}};
+  Eigen::MatrixXd prior{
+      {0., 0., 0., -18., 18.},
+      {0., 0., 0., -18., 18.},
+      {0., 0., 0., -18., 18.},
+      {0., 1., 0., 1., 18.}
+  };
+  for (bool extra : {false, true}) {
+    auto fit = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
+        hill_y, hill_x, prior, std::vector<bool>(4, false), std::vector<double>(4), 0, 0.1, extra,
+        0.025, 0.02
+    );
+    expect_true(std::abs(fit.BMD_CDF.inv(0.05) * 1038 - 311.916) < 0.1);
+  }
+
+  // D30b: the steep Hill profile needs a start above the unit slope.
+  hill_y << 2., 193., 2., 93., 3., 100., 20., 90.;
+  hill_x << 0., 0.78 / 3.14, 1.57 / 3.14, 1.;
+  auto steep = bmd_analysis_DNC<dich_hillModelNC, IDPrior>(
+      hill_y, hill_x, prior, std::vector<bool>(4, false), std::vector<double>(4), 0, 0.1, false,
+      0.025, 0.02
+  );
+  expect_true(std::abs(steep.BMD_CDF.inv(0.05) * 3.14 - 1.657) < 0.01);
+
+  // D116b: a negative linear coefficient is valid, negative probabilities are not.
+  Eigen::MatrixXd y{{0., 10.}, {0., 10.}, {0., 10.}, {2., 10.}, {10., 10.}, {10., 10.}};
+  Eigen::MatrixXd x{{0.}, {0.156 / 2.5}, {0.312 / 2.5}, {0.25}, {0.5}, {1.}};
+  prior.conservativeResize(3, 5);
+  prior(1, 4) = prior(2, 4) = 10000;
+  auto fit = bmd_analysis_DNC<dich_multistageNC, IDPrior>(
+      y, x, prior, std::vector<bool>(3, false), std::vector<double>(3), 2, 0.1, true, 0.025, 0.02
+  );
+  for (double count : fit.expected) expect_true(count >= 0 && count <= 10);
+  expect_true(fit.MAP_ESTIMATE(1, 0) < 0);
+  expect_true(std::abs(fit.MAP - 7.305535) < 1e-4);
+  expect_true(std::abs(fit.BMD_CDF.inv(0.05) * 2.5 - 0.288188) < 1e-3);
+}
+
 void nctr_convergence_test() {
   expect_true(nctr_converged(nlopt::SUCCESS, 1.0));
   expect_true(nctr_converged(nlopt::XTOL_REACHED, 0.0));
@@ -332,6 +373,7 @@ void nctr_convergence_test() {
 int run_all_unitTests() {
   std::cout << "Running unit tests" << std::endl;
   nctr_convergence_test();
+  dichotomous_mle_profile_test();
   dichotomous_ma_tail_test();
   multistage_optimizer_fallback_test();
   dichotomous_estimate_test();

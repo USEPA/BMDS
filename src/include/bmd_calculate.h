@@ -660,7 +660,28 @@ bmd_analysis bmd_analysis_DNC(
 
   dBMDModel<LL, PR> model(dichotimousM, model_prior, fixedB, fixedV);
   signed int flags = OPTIM_USE_GENETIC | OPTIM_USE_SUBPLX;
-  optimizationResult oR = findMAP<LL, PR>(&model, flags);
+  optimizationResult oR;
+  if (needs_multistage_constraints(&model)) {
+    Eigen::MatrixXd start = Eigen::MatrixXd::Zero(model.nParms(), 1);
+    start(0, 0) = -3;
+    start(1, 0) = 1;
+    oR = fit_multistage_mle(&model, start, isExtra, 0, BMR);
+    model.setEST(oR.max_parms);
+  } else {
+    oR = findMAP<LL, PR>(&model, flags);
+  }
+  if constexpr (std::is_same_v<LL, dich_hillModelNC>) {
+    if ((prior.col(0).array() == iid_mle).all()) {
+      // Start away from a saturated asymptote, with half-response at half the maximum dose.
+      Eigen::MatrixXd start(4, 1);
+      start << -3.0, 0.0, std::log(2.0), 1.0;
+      const auto alt = findMAP<LL, PR>(&model, start, OPTIM_NO_FLAGS);
+      if (std::isfinite(alt.functionV) &&
+          (!std::isfinite(oR.functionV) || alt.functionV < oR.functionV - 1e-8))
+        oR = alt;
+      model.setEST(oR.max_parms);
+    }
+  }
   bmd_analysis rVal;
   double BMD = isExtra ? model.extra_riskBMDNC(BMR) : model.added_riskBMDNC(BMR);
 
